@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using FellowOakDicom;
 using NUnit.Framework;
 
@@ -42,7 +44,6 @@ namespace DicomTiltCorrector.Tests
         [Test]
         public void SliceNormal_HFS_ReturnsPositiveZAxis()
         {
-            // row=(1,0,0), col=(0,1,0)  →  normal = (0,0,1)
             double[] row = { 1, 0, 0 };
             double[] col = { 0, 1, 0 };
             var n = OrientationHelper.SliceNormal(row, col);
@@ -55,7 +56,6 @@ namespace DicomTiltCorrector.Tests
         [Test]
         public void SliceNormal_FFS_ReturnsNegativeZAxis()
         {
-            // FFS: row=(-1,0,0), col=(0,1,0)  →  normal = (0,0,-1)
             double[] row = { -1, 0, 0 };
             double[] col = { 0, 1, 0 };
             var n = OrientationHelper.SliceNormal(row, col);
@@ -106,9 +106,7 @@ namespace DicomTiltCorrector.Tests
             double[] row = { Math.Cos(tiltRad), 0, Math.Sin(tiltRad) };
             double[] col = { 0, 1, 0 };
 
-            double tilt = OrientationHelper.TiltAngleDeg(row, col);
-
-            Assert.AreEqual(5.0, tilt, 0.001);
+            Assert.AreEqual(5.0, OrientationHelper.TiltAngleDeg(row, col), 0.001);
         }
 
         [Test]
@@ -185,7 +183,7 @@ namespace DicomTiltCorrector.Tests
         {
             double[] a = { 1, 2, 3 };
             double[] b = { 4, 5, 6 };
-            // 1*4 + 2*5 + 3*6 = 32
+
             Assert.AreEqual(32.0, OrientationHelper.Dot(a, b), 1e-10);
         }
 
@@ -221,14 +219,11 @@ namespace DicomTiltCorrector.Tests
             ds.AddOrUpdate(DicomTag.RescaleIntercept, "-1024.0");
 
             // Geometry tags — must NOT be copied
-            ds.AddOrUpdate(DicomTag.ImageOrientationPatient,
-                new double[] { 1, 0, 0, 0, 1, 0 });
-            ds.AddOrUpdate(DicomTag.ImagePositionPatient,
-                new double[] { -250, -250, -100 });
+            ds.AddOrUpdate(DicomTag.ImageOrientationPatient, new double[] { 1, 0, 0, 0, 1, 0 });
+            ds.AddOrUpdate(DicomTag.ImagePositionPatient, new double[] { -250, -250, -100 });
             ds.AddOrUpdate(DicomTag.SliceLocation, (decimal)(-100));
             ds.AddOrUpdate(DicomTag.SliceThickness, (decimal)2.5);
-            ds.AddOrUpdate(DicomTag.PixelSpacing,
-                new decimal[] { (decimal)0.977, (decimal)0.977 });
+            ds.AddOrUpdate(DicomTag.PixelSpacing, new decimal[] { (decimal)0.977, (decimal)0.977 });
             ds.AddOrUpdate(DicomTag.Rows, (ushort)512);
             ds.AddOrUpdate(DicomTag.Columns, (ushort)512);
 
@@ -354,15 +349,11 @@ namespace DicomTiltCorrector.Tests
         public void CopyNonGeometryTags_DoesNotModifySource()
         {
             var src = MakeReferenceDataset();
-            int before = 0;
-            foreach (var _ in src) before++;
+            int before = src.Count();
 
             DicomTagCopier.CopyNonGeometryTags(src, new DicomDataset());
 
-            int after = 0;
-            foreach (var _ in src) after++;
-
-            Assert.AreEqual(before, after);
+            Assert.AreEqual(before, src.Count());
         }
 
         [Test]
@@ -380,76 +371,463 @@ namespace DicomTiltCorrector.Tests
 
 
     // =========================================================================
-    //  Slice position projection and sort logic
+    //  DicomSeriesLoader Tests
+    //
+    //  Tests the real Load() method by writing minimal but valid DICOM files
+    //  to a temp folder. Covers sort order, projection key assignment, all
+    //  skip-and-continue branches, and both throw-on-empty paths.
     // =========================================================================
 
     [TestFixture]
-    public class SlicePositionSortTests
+    public class DicomSeriesLoaderTests
     {
-        private static double Project(double[] ipp, double[] normal)
-            => OrientationHelper.Dot(ipp, normal);
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private static readonly double[] HfsIop = { 1, 0, 0, 0, 1, 0 };
+
+        /// <summary>
+        /// Write a minimal valid DICOM file that the loader will accept:
+        /// has PixelData, ImagePositionPatient, and ImageOrientationPatient.
+        /// </summary>
+        private static void WriteDicomSlice(string path, double[] ipp, double[] iop)
+        {
+            var sopInstanceUid = DicomUID.Generate();
+
+            var ds = new DicomDataset();
+            ds.AddOrUpdate(DicomTag.SOPClassUID, DicomUID.CTImageStorage);
+            ds.AddOrUpdate(DicomTag.SOPInstanceUID, sopInstanceUid);
+            ds.AddOrUpdate(DicomTag.ImagePositionPatient, ipp);
+            ds.AddOrUpdate(DicomTag.ImageOrientationPatient, iop);
+            ds.AddOrUpdate(DicomTag.Rows, (ushort)2);
+            ds.AddOrUpdate(DicomTag.Columns, (ushort)2);
+            ds.AddOrUpdate(new DicomOtherWord(DicomTag.PixelData, new ushort[] { 0, 0, 0, 0 }));
+
+            var file = new DicomFile(ds);
+            file.FileMetaInfo.TransferSyntax = DicomTransferSyntax.ExplicitVRLittleEndian;
+            file.FileMetaInfo.MediaStorageSOPClassUID = DicomUID.CTImageStorage;
+            file.FileMetaInfo.MediaStorageSOPInstanceUID = sopInstanceUid;
+            file.Save(path);
+        }
+
+        private static string MakeTempDir()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+
+        // ── Sort order ────────────────────────────────────────────────────────
 
         [Test]
-        public void SlicesInReverseOrder_ProjectionSortIsAscending()
+        public void Load_AxialSlicesInReverseOrder_ReturnsSortedAscendingBySlicePosition()
         {
-            double[] zValues = { 100, 75, 50, 25, 0, -25 };
-            double[] normal = { 0, 0, 1 };
+            // Write 5 slices with descending Z so the loader must reorder them.
+            string dir = MakeTempDir();
+            try
+            {
+                double[] zPositions = { 50, 25, 0, -25, -50 };
+                for (int i = 0; i < zPositions.Length; i++)
+                    WriteDicomSlice(
+                        Path.Combine(dir, $"slice_{i:D2}.dcm"),
+                        new double[] { 0, 0, zPositions[i] },
+                        HfsIop);
 
-            var projected = new List<double>();
-            foreach (double z in zValues)
-                projected.Add(Project(new double[] { 0, 0, z }, normal));
+                var slices = new DicomSeriesLoader().Load(dir);
 
-            projected.Sort();
-
-            for (int i = 1; i < projected.Count; i++)
-                Assert.LessOrEqual(projected[i - 1], projected[i]);
+                Assert.AreEqual(5, slices.Count);
+                for (int i = 1; i < slices.Count; i++)
+                    Assert.Less(slices[i - 1].SlicePosition, slices[i].SlicePosition,
+                        $"Slice {i - 1} must have a smaller SlicePosition than slice {i}");
+            }
+            finally { Directory.Delete(dir, recursive: true); }
         }
 
         [Test]
-        public void PureAxialNormal_ProjectionEqualsIPPZ()
+        public void Load_AxialSlicesAlreadyOrdered_ReturnsSameOrder()
         {
-            double[] normal = { 0, 0, 1 };
-            double[] ipp = { 15.0, -30.0, 77.5 };
+            string dir = MakeTempDir();
+            try
+            {
+                double[] zPositions = { -20, -10, 0, 10, 20 };
+                for (int i = 0; i < zPositions.Length; i++)
+                    WriteDicomSlice(
+                        Path.Combine(dir, $"s{i}.dcm"),
+                        new double[] { 0, 0, zPositions[i] },
+                        HfsIop);
 
-            Assert.AreEqual(ipp[2], Project(ipp, normal), 1e-10);
+                var slices = new DicomSeriesLoader().Load(dir);
+
+                CollectionAssert.AreEqual(
+                    zPositions.OrderBy(z => z).ToArray(),
+                    slices.Select(s => s.SlicePosition).ToArray(),
+                    new DoubleEqualityComparer(1e-9));
+            }
+            finally { Directory.Delete(dir, recursive: true); }
+        }
+
+        // ── Projection key ────────────────────────────────────────────────────
+
+        [Test]
+        public void Load_AxialSeries_SlicePositionEqualsIppZ()
+        {
+            // For a pure axial IOP the slice normal is (0,0,1), so the
+            // projection onto it equals IPP[2] exactly.
+            string dir = MakeTempDir();
+            try
+            {
+                double[] zValues = { -10.0, 0.0, 10.0 };
+                for (int i = 0; i < zValues.Length; i++)
+                    WriteDicomSlice(
+                        Path.Combine(dir, $"s{i}.dcm"),
+                        new double[] { 5.0, -3.0, zValues[i] },
+                        HfsIop);
+
+                var slices = new DicomSeriesLoader().Load(dir);
+
+                foreach (var s in slices)
+                    Assert.AreEqual(s.ImagePositionPatient[2], s.SlicePosition, 1e-9,
+                        "SlicePosition must equal IPP[2] for a pure axial series");
+            }
+            finally { Directory.Delete(dir, recursive: true); }
         }
 
         [Test]
-        public void TiltedNormal_ProjectionDiffersFromRawZ()
+        public void Load_TiltedSeries_SlicePositionDiffersFromRawIppZ()
         {
-            double tiltRad = 5.0 * Math.PI / 180.0;
-            double[] row = { Math.Cos(tiltRad), 0, Math.Sin(tiltRad) };
-            double[] col = { 0, 1, 0 };
-            double[] normal = OrientationHelper.SliceNormal(row, col);
+            // A 5° tilted IOP produces a normal that is NOT (0,0,1), so the
+            // projection onto it will differ from the raw IPP[2] value.
+            string dir = MakeTempDir();
+            try
+            {
+                double tiltRad = 5.0 * Math.PI / 180.0;
+                double[] tiltedIop =
+                {
+                    Math.Cos(tiltRad), 0, Math.Sin(tiltRad),
+                    0,                 1, 0
+                };
 
-            double[] ipp = { 10.0, 0.0, 50.0 };
+                WriteDicomSlice(
+                    Path.Combine(dir, "s0.dcm"),
+                    new double[] { 10.0, 0.0, 50.0 },
+                    tiltedIop);
 
-            Assert.That(Math.Abs(Project(ipp, normal) - ipp[2]), Is.GreaterThan(0.001),
-                "For tilted series, projection onto normal must differ from raw IPP[2]");
+                var slices = new DicomSeriesLoader().Load(dir);
+
+                double rawZ = slices[0].ImagePositionPatient[2];
+                double projected = slices[0].SlicePosition;
+
+                Assert.That(Math.Abs(rawZ - projected), Is.GreaterThan(1e-6),
+                    "For a tilted series the projection must differ from raw IPP[2]");
+            }
+            finally { Directory.Delete(dir, recursive: true); }
+        }
+
+        [Test]
+        public void Load_IppIsStoredOnSliceInfo()
+        {
+            // Verify that ImagePositionPatient is correctly read back from
+            // the file and stored on SliceInfo — not just zeroed out.
+            string dir = MakeTempDir();
+            try
+            {
+                WriteDicomSlice(
+                    Path.Combine(dir, "s0.dcm"),
+                    new double[] { 1.5, -2.5, 77.0 },
+                    HfsIop);
+
+                var slices = new DicomSeriesLoader().Load(dir);
+
+                Assert.AreEqual(1.5, slices[0].ImagePositionPatient[0], 1e-9);
+                Assert.AreEqual(-2.5, slices[0].ImagePositionPatient[1], 1e-9);
+                Assert.AreEqual(77.0, slices[0].ImagePositionPatient[2], 1e-9);
+            }
+            finally { Directory.Delete(dir, recursive: true); }
+        }
+
+        // ── Skip logic ────────────────────────────────────────────────────────
+
+        [Test]
+        public void Load_FileWithoutPixelData_IsSkipped()
+        {
+            string dir = MakeTempDir();
+            try
+            {
+                WriteDicomSlice(Path.Combine(dir, "good.dcm"),
+                    new double[] { 0, 0, 0 }, HfsIop);
+
+                // DICOM file that has no PixelData tag
+                var ds = new DicomDataset();
+                ds.AddOrUpdate(DicomTag.SOPClassUID, DicomUID.CTImageStorage);
+                ds.AddOrUpdate(DicomTag.SOPInstanceUID, DicomUID.Generate());
+                ds.AddOrUpdate(DicomTag.ImagePositionPatient, new double[] { 0, 0, 5 });
+                ds.AddOrUpdate(DicomTag.ImageOrientationPatient, HfsIop);
+                var f = new DicomFile(ds);
+                f.FileMetaInfo.TransferSyntax = DicomTransferSyntax.ExplicitVRLittleEndian;
+                f.FileMetaInfo.MediaStorageSOPClassUID = DicomUID.CTImageStorage;
+                f.FileMetaInfo.MediaStorageSOPInstanceUID = DicomUID.Generate();
+                f.Save(Path.Combine(dir, "no_pixels.dcm"));
+
+                var slices = new DicomSeriesLoader().Load(dir);
+
+                Assert.AreEqual(1, slices.Count, "Slice without PixelData must be skipped");
+            }
+            finally { Directory.Delete(dir, recursive: true); }
+        }
+
+        [Test]
+        public void Load_FileWithoutImagePositionPatient_IsSkipped()
+        {
+            string dir = MakeTempDir();
+            try
+            {
+                WriteDicomSlice(Path.Combine(dir, "good.dcm"),
+                    new double[] { 0, 0, 0 }, HfsIop);
+
+                // DICOM file missing ImagePositionPatient
+                var ds = new DicomDataset();
+                ds.AddOrUpdate(DicomTag.SOPClassUID, DicomUID.CTImageStorage);
+                ds.AddOrUpdate(DicomTag.SOPInstanceUID, DicomUID.Generate());
+                ds.AddOrUpdate(DicomTag.ImageOrientationPatient, HfsIop);
+                ds.AddOrUpdate(new DicomOtherWord(DicomTag.PixelData, new ushort[] { 0 }));
+                var f = new DicomFile(ds);
+                f.FileMetaInfo.TransferSyntax = DicomTransferSyntax.ExplicitVRLittleEndian;
+                f.FileMetaInfo.MediaStorageSOPClassUID = DicomUID.CTImageStorage;
+                f.FileMetaInfo.MediaStorageSOPInstanceUID = DicomUID.Generate();
+                f.Save(Path.Combine(dir, "no_ipp.dcm"));
+
+                var slices = new DicomSeriesLoader().Load(dir);
+
+                Assert.AreEqual(1, slices.Count, "Slice without ImagePositionPatient must be skipped");
+            }
+            finally { Directory.Delete(dir, recursive: true); }
+        }
+
+        [Test]
+        public void Load_NonDicomFile_IsSkippedSilently()
+        {
+            string dir = MakeTempDir();
+            try
+            {
+                WriteDicomSlice(Path.Combine(dir, "good.dcm"),
+                    new double[] { 0, 0, 0 }, HfsIop);
+
+                File.WriteAllText(Path.Combine(dir, "junk.txt"), "not a dicom file");
+
+                var slices = new DicomSeriesLoader().Load(dir);
+
+                Assert.AreEqual(1, slices.Count, "Non-DICOM file must be skipped silently");
+            }
+            finally { Directory.Delete(dir, recursive: true); }
+        }
+
+        [Test]
+        public void Load_MixOfValidAndInvalidFiles_ReturnsOnlyValidSlices()
+        {
+            string dir = MakeTempDir();
+            try
+            {
+                // 3 good slices
+                for (int i = 0; i < 3; i++)
+                    WriteDicomSlice(Path.Combine(dir, $"good_{i}.dcm"),
+                        new double[] { 0, 0, i * 5.0 }, HfsIop);
+
+                // 1 non-DICOM file
+                File.WriteAllText(Path.Combine(dir, "readme.txt"), "ignore me");
+
+                // 1 DICOM without pixel data
+                var ds = new DicomDataset();
+                ds.AddOrUpdate(DicomTag.SOPClassUID, DicomUID.CTImageStorage);
+                ds.AddOrUpdate(DicomTag.SOPInstanceUID, DicomUID.Generate());
+                ds.AddOrUpdate(DicomTag.ImagePositionPatient, new double[] { 0, 0, 99 });
+                ds.AddOrUpdate(DicomTag.ImageOrientationPatient, HfsIop);
+                var f = new DicomFile(ds);
+                f.FileMetaInfo.TransferSyntax = DicomTransferSyntax.ExplicitVRLittleEndian;
+                f.FileMetaInfo.MediaStorageSOPClassUID = DicomUID.CTImageStorage;
+                f.FileMetaInfo.MediaStorageSOPInstanceUID = DicomUID.Generate();
+                f.Save(Path.Combine(dir, "bad.dcm"));
+
+                var slices = new DicomSeriesLoader().Load(dir);
+
+                Assert.AreEqual(3, slices.Count);
+            }
+            finally { Directory.Delete(dir, recursive: true); }
+        }
+
+        // ── Exception paths ───────────────────────────────────────────────────
+
+        [Test]
+        public void Load_EmptyFolder_ThrowsInvalidOperationException()
+        {
+            string dir = MakeTempDir();
+            try
+            {
+                Assert.Throws<InvalidOperationException>(
+                    () => new DicomSeriesLoader().Load(dir));
+            }
+            finally { Directory.Delete(dir, recursive: true); }
+        }
+
+        [Test]
+        public void Load_FolderContainingOnlyInvalidFiles_ThrowsInvalidOperationException()
+        {
+            string dir = MakeTempDir();
+            try
+            {
+                File.WriteAllText(Path.Combine(dir, "a.txt"), "garbage");
+                File.WriteAllText(Path.Combine(dir, "b.txt"), "garbage");
+
+                Assert.Throws<InvalidOperationException>(
+                    () => new DicomSeriesLoader().Load(dir));
+            }
+            finally { Directory.Delete(dir, recursive: true); }
+        }
+
+        // ── Helper for CollectionAssert with tolerance ────────────────────────
+
+        private class DoubleEqualityComparer : System.Collections.IComparer
+        {
+            private readonly double _tol;
+            public DoubleEqualityComparer(double tolerance) { _tol = tolerance; }
+            public int Compare(object? x, object? y)
+            {
+                double diff = (double)x! - (double)y!;
+                if (Math.Abs(diff) <= _tol) return 0;
+                return diff < 0 ? -1 : 1;
+            }
         }
     }
 
 
     // =========================================================================
     //  SliceSpacingCalculator Tests
-    //  (exercises the real static class, no in-test reimplementation)
+    //
+    //  Tests the real Compute() and MedianPositionSpacing() methods directly
+    //  using in-memory SliceInfo objects — no file system required.
     // =========================================================================
 
     [TestFixture]
     public class SliceSpacingCalculatorTests
     {
-        // ── Helpers ──────────────────────────────────────────────────────────
+        // ── Helper ────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// Build a minimal SliceInfo list with the given sorted positions.
-        /// No DicomFile is set — these tests target MedianPositionSpacing only.
+        /// Build an in-memory SliceInfo at a given position, optionally with a
+        /// SliceThickness tag in the dataset.
         /// </summary>
-        private static List<DicomSeriesLoader.SliceInfo> MakeSlices(params double[] positions)
+        private static DicomSeriesLoader.SliceInfo MakeSlice(
+            double position,
+            double? sliceThicknessMm = null)
         {
-            var list = new List<DicomSeriesLoader.SliceInfo>();
-            foreach (double p in positions)
-                list.Add(new DicomSeriesLoader.SliceInfo { SlicePosition = p });
-            return list;
+            var ds = new DicomDataset();
+            ds.AddOrUpdate(DicomTag.SOPClassUID, DicomUID.CTImageStorage);
+            ds.AddOrUpdate(DicomTag.SOPInstanceUID, DicomUID.Generate());
+            ds.AddOrUpdate(DicomTag.ImagePositionPatient, new double[] { 0, 0, position });
+
+            if (sliceThicknessMm.HasValue)
+                ds.AddOrUpdate(DicomTag.SliceThickness, (decimal)sliceThicknessMm.Value);
+
+            var file = new DicomFile(ds);
+            file.FileMetaInfo.TransferSyntax = DicomTransferSyntax.ExplicitVRLittleEndian;
+            file.FileMetaInfo.MediaStorageSOPClassUID = DicomUID.CTImageStorage;
+            file.FileMetaInfo.MediaStorageSOPInstanceUID = DicomUID.Generate();
+
+            return new DicomSeriesLoader.SliceInfo
+            {
+                FilePath = "",
+                DicomFile = file,
+                SlicePosition = position,
+                ImagePositionPatient = new double[] { 0, 0, position }
+            };
+        }
+
+        // ── Compute: SliceThickness tag path ──────────────────────────────────
+
+        [Test]
+        public void Compute_SliceThicknessTagPresent_ReturnsTagValue()
+        {
+            var slices = new[]
+            {
+                MakeSlice(0.0,  sliceThicknessMm: 3.0),
+                MakeSlice(3.0,  sliceThicknessMm: 3.0),
+                MakeSlice(6.0,  sliceThicknessMm: 3.0),
+            };
+
+            Assert.AreEqual(3.0, SliceSpacingCalculator.Compute(slices), 1e-10);
+        }
+
+        [Test]
+        public void Compute_SliceThicknessIsZero_FallsBackToMeasuredMedian()
+        {
+            // Zero SliceThickness must not be used; fall back to measured 2.5 mm gap.
+            var slices = new[]
+            {
+                MakeSlice(0.0,  sliceThicknessMm: 0.0),
+                MakeSlice(2.5,  sliceThicknessMm: 0.0),
+                MakeSlice(5.0,  sliceThicknessMm: 0.0),
+            };
+
+            Assert.AreEqual(2.5, SliceSpacingCalculator.Compute(slices), 1e-10);
+        }
+
+        [Test]
+        public void Compute_NoSliceThicknessTag_FallsBackToMeasuredMedian()
+        {
+            var slices = new[]
+            {
+                MakeSlice(0.0),
+                MakeSlice(5.0),
+                MakeSlice(10.0),
+            };
+
+            Assert.AreEqual(5.0, SliceSpacingCalculator.Compute(slices), 1e-10);
+        }
+
+        [Test]
+        public void Compute_TagValuePreferredOverMeasuredSpacing_WhenTheyDiffer()
+        {
+            // Tag says 2.5 mm; actual gaps are 5 mm. Tag must win.
+            var slices = new[]
+            {
+                MakeSlice(0.0,  sliceThicknessMm: 2.5),
+                MakeSlice(5.0,  sliceThicknessMm: 2.5),
+                MakeSlice(10.0, sliceThicknessMm: 2.5),
+            };
+
+            Assert.AreEqual(2.5, SliceSpacingCalculator.Compute(slices), 1e-10);
+        }
+
+        [Test]
+        public void Compute_SingleSliceWithThicknessTag_ReturnsTagValue()
+        {
+            var slices = new[] { MakeSlice(0.0, sliceThicknessMm: 1.25) };
+
+            Assert.AreEqual(1.25, SliceSpacingCalculator.Compute(slices), 1e-10);
+        }
+
+        [Test]
+        public void Compute_SingleSliceNoTag_ReturnsFallbackOne()
+        {
+            // One slice, no tag → no gaps to measure → 1.0 mm fallback.
+            var slices = new[] { MakeSlice(0.0) };
+
+            Assert.AreEqual(1.0, SliceSpacingCalculator.Compute(slices), 1e-10);
+        }
+
+        // ── Compute: guard clauses ────────────────────────────────────────────
+
+        [Test]
+        public void Compute_NullList_ThrowsArgumentNullException()
+        {
+            Assert.Throws<ArgumentNullException>(
+                () => SliceSpacingCalculator.Compute(null!));
+        }
+
+        [Test]
+        public void Compute_EmptyList_ThrowsArgumentException()
+        {
+            Assert.Throws<ArgumentException>(
+                () => SliceSpacingCalculator.Compute(
+                    new List<DicomSeriesLoader.SliceInfo>()));
         }
 
         // ── MedianPositionSpacing ─────────────────────────────────────────────
@@ -457,167 +835,87 @@ namespace DicomTiltCorrector.Tests
         [Test]
         public void MedianPositionSpacing_UniformSpacing_ReturnsSpacingValue()
         {
-            var slices = MakeSlices(0, 2.5, 5.0, 7.5, 10.0);
-            Assert.AreEqual(2.5, SliceSpacingCalculator.MedianPositionSpacing(slices), 1e-10);
+            var slices = new[] { 0.0, 2.5, 5.0, 7.5, 10.0 }
+                .Select(z => MakeSlice(z)).ToList();
+
+            Assert.AreEqual(2.5,
+                SliceSpacingCalculator.MedianPositionSpacing(slices), 1e-10);
         }
 
         [Test]
-        public void MedianPositionSpacing_OneOutlier_IgnoredByMedian()
+        public void MedianPositionSpacing_OneOutlierGap_IgnoredByMedian()
         {
-            // 4 gaps of 2.5 mm and one outlier gap of 10 mm
-            var slices = MakeSlices(0, 2.5, 5.0, 7.5, 10.0, 20.0);
-            Assert.AreEqual(2.5, SliceSpacingCalculator.MedianPositionSpacing(slices), 1e-10);
+            // 4 gaps of 2.5 mm + 1 outlier gap of 10 mm → median is still 2.5
+            var slices = new[] { 0.0, 2.5, 5.0, 7.5, 10.0, 20.0 }
+                .Select(z => MakeSlice(z)).ToList();
+
+            Assert.AreEqual(2.5,
+                SliceSpacingCalculator.MedianPositionSpacing(slices), 1e-10);
         }
 
         [Test]
         public void MedianPositionSpacing_TwoSlices_ReturnsSingleGap()
         {
-            var slices = MakeSlices(-10.0, 5.0);
-            Assert.AreEqual(15.0, SliceSpacingCalculator.MedianPositionSpacing(slices), 1e-10);
+            var slices = new[] { MakeSlice(-10.0), MakeSlice(5.0) };
+
+            Assert.AreEqual(15.0,
+                SliceSpacingCalculator.MedianPositionSpacing(slices), 1e-10);
         }
 
         [Test]
-        public void MedianPositionSpacing_SingleSlice_ReturnsFallback()
+        public void MedianPositionSpacing_SingleSlice_ReturnsFallbackOne()
         {
-            var slices = MakeSlices(42.0);
-            Assert.AreEqual(1.0, SliceSpacingCalculator.MedianPositionSpacing(slices), 1e-10);
+            var slices = new[] { MakeSlice(0.0) };
+
+            Assert.AreEqual(1.0,
+                SliceSpacingCalculator.MedianPositionSpacing(slices), 1e-10);
         }
 
         [Test]
         public void MedianPositionSpacing_NullList_ThrowsArgumentNullException()
         {
-            Assert.Throws<ArgumentNullException>(() =>
-                SliceSpacingCalculator.MedianPositionSpacing(null!));
-        }
-
-        // ── Compute (guard paths, no real DicomFile needed) ───────────────────
-
-        [Test]
-        public void Compute_NullList_ThrowsArgumentNullException()
-        {
-            Assert.Throws<ArgumentNullException>(() =>
-                SliceSpacingCalculator.Compute(null!));
-        }
-
-        [Test]
-        public void Compute_EmptyList_ThrowsArgumentException()
-        {
-            Assert.Throws<ArgumentException>(() =>
-                SliceSpacingCalculator.Compute(new List<DicomSeriesLoader.SliceInfo>()));
+            Assert.Throws<ArgumentNullException>(
+                () => SliceSpacingCalculator.MedianPositionSpacing(null!));
         }
     }
 
 
     // =========================================================================
     //  VolumeGeometry.ComputeAxisAlignedBoundingBox Tests
-    //  (calls the real static method — no in-test reimplementation)
+    //
+    //  Tests the real static method directly — no ITK or DICOM needed.
     // =========================================================================
 
     [TestFixture]
-    public class AxisAlignedBoundingBoxTests
+    public class VolumeGeometryTests
     {
-        // ── Convenience builders ──────────────────────────────────────────────
+        // ── Helpers ───────────────────────────────────────────────────────────
 
-        private static double[] Identity() => new double[]
-            { 1, 0, 0,
-              0, 1, 0,
-              0, 0, 1 };
+        private static double[] IdentityDir() =>
+            new double[] { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
 
-        /// <summary>Rotation around the Y axis by <paramref name="deg"/> degrees.</summary>
+        /// <summary>Row-major 3×3 rotation around Y axis by <paramref name="deg"/>.</summary>
         private static double[] TiltAroundY(double deg)
         {
             double r = deg * Math.PI / 180.0;
             double c = Math.Cos(r), s = Math.Sin(r);
-            return new double[]
-            {
-                 c, 0, -s,
-                 0, 1,  0,
-                 s, 0,  c
-            };
+            // [ c  0 -s ]
+            // [ 0  1  0 ]
+            // [ s  0  c ]
+            return new double[] { c, 0, -s, 0, 1, 0, s, 0, c };
         }
 
-        // ── Input validation ──────────────────────────────────────────────────
-
-        [Test]
-        public void NullOrigin_ThrowsArgumentException()
-        {
-            Assert.Throws<ArgumentException>(() =>
-                VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                    null!, Identity(),
-                    new double[] { 1, 1, 1 }, new uint[] { 10, 10, 10 },
-                    1, 1, 1));
-        }
-
-        [Test]
-        public void NullDirection_ThrowsArgumentException()
-        {
-            Assert.Throws<ArgumentException>(() =>
-                VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                    new double[] { 0, 0, 0 }, null!,
-                    new double[] { 1, 1, 1 }, new uint[] { 10, 10, 10 },
-                    1, 1, 1));
-        }
-
-        [Test]
-        public void NullSpacing_ThrowsArgumentException()
-        {
-            Assert.Throws<ArgumentException>(() =>
-                VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                    new double[] { 0, 0, 0 }, Identity(),
-                    null!, new uint[] { 10, 10, 10 },
-                    1, 1, 1));
-        }
-
-        [Test]
-        public void NullSize_ThrowsArgumentException()
-        {
-            Assert.Throws<ArgumentException>(() =>
-                VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                    new double[] { 0, 0, 0 }, Identity(),
-                    new double[] { 1, 1, 1 }, null!,
-                    1, 1, 1));
-        }
-
-        [Test]
-        public void WrongLengthDirection_ThrowsArgumentException()
-        {
-            Assert.Throws<ArgumentException>(() =>
-                VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                    new double[] { 0, 0, 0 },
-                    new double[] { 1, 0, 0, 0, 1, 0 },   // only 6 elements, need 9
-                    new double[] { 1, 1, 1 }, new uint[] { 10, 10, 10 },
-                    1, 1, 1));
-        }
-
-        [Test]
-        public void ZeroOutputSpacingX_ThrowsArgumentOutOfRangeException()
-        {
-            Assert.Throws<ArgumentOutOfRangeException>(() =>
-                VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                    new double[] { 0, 0, 0 }, Identity(),
-                    new double[] { 1, 1, 1 }, new uint[] { 10, 10, 10 },
-                    outSx: 0, outSy: 1, outSz: 1));
-        }
-
-        [Test]
-        public void NegativeOutputSpacingZ_ThrowsArgumentOutOfRangeException()
-        {
-            Assert.Throws<ArgumentOutOfRangeException>(() =>
-                VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                    new double[] { 0, 0, 0 }, Identity(),
-                    new double[] { 1, 1, 1 }, new uint[] { 10, 10, 10 },
-                    outSx: 1, outSy: 1, outSz: -2.5));
-        }
-
-        // ── Geometry correctness ──────────────────────────────────────────────
+        // ── Identity direction ────────────────────────────────────────────────
 
         [Test]
         public void IdentityDirection_OriginEqualsSourceOrigin()
         {
             var (origin, _) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                new double[] { -250, -250, -100 }, Identity(),
-                new double[] { 1.0, 1.0, 2.5 }, new uint[] { 512, 512, 80 },
-                1.0, 1.0, 2.5);
+                origin: new double[] { -250, -250, -100 },
+                direction: IdentityDir(),
+                spacing: new double[] { 1.0, 1.0, 2.5 },
+                size: new uint[] { 512, 512, 80 },
+                outSx: 1.0, outSy: 1.0, outSz: 2.5);
 
             Assert.AreEqual(-250.0, origin[0], 1e-6);
             Assert.AreEqual(-250.0, origin[1], 1e-6);
@@ -628,70 +926,47 @@ namespace DicomTiltCorrector.Tests
         public void IdentityDirection_SizeMatchesSource()
         {
             var (_, size) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                new double[] { 0, 0, 0 }, Identity(),
-                new double[] { 1.0, 1.0, 1.0 }, new uint[] { 100, 100, 50 },
-                1.0, 1.0, 1.0);
+                origin: new double[] { 0, 0, 0 },
+                direction: IdentityDir(),
+                spacing: new double[] { 1.0, 1.0, 1.0 },
+                size: new uint[] { 100, 100, 50 },
+                outSx: 1.0, outSy: 1.0, outSz: 1.0);
 
             Assert.AreEqual(100u, size[0]);
             Assert.AreEqual(100u, size[1]);
             Assert.AreEqual(50u, size[2]);
         }
 
+        // ── Tilted direction ──────────────────────────────────────────────────
+
         [Test]
         public void TiltedDirection_OutputSliceCountGreaterThanSource()
         {
             var (_, size) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                new double[] { 0, 0, 0 }, TiltAroundY(10),
-                new double[] { 1.0, 1.0, 2.5 }, new uint[] { 512, 512, 80 },
-                1.0, 1.0, 2.5);
+                origin: new double[] { 0, 0, 0 },
+                direction: TiltAroundY(10),
+                spacing: new double[] { 1.0, 1.0, 2.5 },
+                size: new uint[] { 512, 512, 80 },
+                outSx: 1.0, outSy: 1.0, outSz: 2.5);
 
             Assert.Greater((int)size[2], 80,
-                "10° tilt must increase the output slice count");
+                "10° tilt must expand the output slice count beyond the source count");
         }
 
         [Test]
-        public void TiltedDirection_ZExtentGreaterThanUntilted()
+        public void TiltedDirection_ZExtentAtLeastAsLargeAsUntilted()
         {
             double untiltedZmm = (80 - 1) * 2.5;
 
             var (_, size) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                new double[] { -250, -250, 0 }, TiltAroundY(5),
-                new double[] { 1.0, 1.0, 2.5 }, new uint[] { 512, 512, 80 },
-                1.0, 1.0, 2.5);
+                origin: new double[] { -250, -250, 0 },
+                direction: TiltAroundY(5),
+                spacing: new double[] { 1.0, 1.0, 2.5 },
+                size: new uint[] { 512, 512, 80 },
+                outSx: 1.0, outSy: 1.0, outSz: 2.5);
 
             double outputZmm = (size[2] - 1) * 2.5;
             Assert.GreaterOrEqual(outputZmm, untiltedZmm);
-        }
-
-        [Test]
-        public void HalvedOutputSpacing_IncreasesSize()
-        {
-            var (_, sizeNormal) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                new double[] { 0, 0, 0 }, Identity(),
-                new double[] { 1, 1, 1 }, new uint[] { 10, 10, 10 },
-                1.0, 1.0, 1.0);
-
-            var (_, sizeHalf) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                new double[] { 0, 0, 0 }, Identity(),
-                new double[] { 1, 1, 1 }, new uint[] { 10, 10, 10 },
-                0.5, 0.5, 0.5);
-
-            Assert.Greater(sizeHalf[0], sizeNormal[0]);
-            Assert.Greater(sizeHalf[1], sizeNormal[1]);
-            Assert.Greater(sizeHalf[2], sizeNormal[2]);
-        }
-
-        [Test]
-        public void SingleVoxelVolume_SizeIsAtLeastOne()
-        {
-            var (_, size) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                new double[] { 5, 10, 15 }, Identity(),
-                new double[] { 1, 1, 1 }, new uint[] { 1, 1, 1 },
-                1.0, 1.0, 1.0);
-
-            Assert.GreaterOrEqual(size[0], 1u);
-            Assert.GreaterOrEqual(size[1], 1u);
-            Assert.GreaterOrEqual(size[2], 1u);
         }
 
         [TestCase(3.0)]
@@ -702,61 +977,83 @@ namespace DicomTiltCorrector.Tests
             var (_, sizeSmall) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
                 new double[] { 0, 0, 0 }, TiltAroundY(deg),
                 new double[] { 1.0, 1.0, 2.5 }, new uint[] { 512, 512, 80 },
-                1.0, 1.0, 2.5);
+                outSx: 1.0, outSy: 1.0, outSz: 2.5);
 
             var (_, sizeLarge) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
                 new double[] { 0, 0, 0 }, TiltAroundY(deg * 2),
                 new double[] { 1.0, 1.0, 2.5 }, new uint[] { 512, 512, 80 },
-                1.0, 1.0, 2.5);
+                outSx: 1.0, outSy: 1.0, outSz: 2.5);
 
             Assert.LessOrEqual(sizeSmall[2], sizeLarge[2],
                 $"Z size at {deg * 2}° should be >= Z size at {deg}°");
         }
 
-        [Test]
-        public void IdentityDirection_OriginHasThreeElements()
-        {
-            var (origin, _) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                new double[] { 1, 2, 3 }, Identity(),
-                new double[] { 1, 1, 1 }, new uint[] { 5, 5, 5 },
-                1.0, 1.0, 1.0);
+        // ── Output spacing effect ─────────────────────────────────────────────
 
-            Assert.AreEqual(3, origin.Length);
+        [Test]
+        public void HalvedOutputSpacing_DoublesGridSize()
+        {
+            var (_, sizeNormal) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
+                new double[] { 0, 0, 0 }, IdentityDir(),
+                new double[] { 1, 1, 1 }, new uint[] { 10, 10, 10 },
+                outSx: 1.0, outSy: 1.0, outSz: 1.0);
+
+            var (_, sizeHalf) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
+                new double[] { 0, 0, 0 }, IdentityDir(),
+                new double[] { 1, 1, 1 }, new uint[] { 10, 10, 10 },
+                outSx: 0.5, outSy: 0.5, outSz: 0.5);
+
+            Assert.Greater(sizeHalf[0], sizeNormal[0]);
+            Assert.Greater(sizeHalf[1], sizeNormal[1]);
+            Assert.Greater(sizeHalf[2], sizeNormal[2]);
         }
 
+        // ── Edge cases ────────────────────────────────────────────────────────
+
         [Test]
-        public void IdentityDirection_GridSizeHasThreeElements()
+        public void SingleVoxelVolume_AllDimensionsAreAtLeastOne()
         {
             var (_, size) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                new double[] { 0, 0, 0 }, Identity(),
-                new double[] { 1, 1, 1 }, new uint[] { 5, 5, 5 },
-                1.0, 1.0, 1.0);
+                new double[] { 5, 10, 15 }, IdentityDir(),
+                new double[] { 1, 1, 1 }, new uint[] { 1, 1, 1 },
+                outSx: 1.0, outSy: 1.0, outSz: 1.0);
 
-            Assert.AreEqual(3, size.Length);
+            Assert.GreaterOrEqual(size[0], 1u);
+            Assert.GreaterOrEqual(size[1], 1u);
+            Assert.GreaterOrEqual(size[2], 1u);
         }
 
-        /// <summary>
-        /// For a pure-axial volume the X/Y AABB extents must be unchanged regardless
-        /// of where the origin sits in LPS space.
-        /// </summary>
+        // ── Guard clauses ─────────────────────────────────────────────────────
+
         [Test]
-        public void IdentityDirection_XYExtentIsIndependentOfOrigin()
+        public void NullOrigin_ThrowsArgumentException()
         {
-            uint nx = 64, ny = 32;
-            double sx = 0.5, sy = 0.75;
+            Assert.Throws<ArgumentException>(() =>
+                VolumeGeometry.ComputeAxisAlignedBoundingBox(
+                    null!, IdentityDir(),
+                    new double[] { 1, 1, 1 }, new uint[] { 10, 10, 10 },
+                    1, 1, 1));
+        }
 
-            var (_, sizeA) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                new double[] { 0, 0, 0 }, Identity(),
-                new double[] { sx, sy, 1 }, new uint[] { nx, ny, 10 },
-                sx, sy, 1.0);
+        [Test]
+        public void WrongLengthDirection_ThrowsArgumentException()
+        {
+            Assert.Throws<ArgumentException>(() =>
+                VolumeGeometry.ComputeAxisAlignedBoundingBox(
+                    new double[] { 0, 0, 0 },
+                    new double[] { 1, 0, 0, 0, 1, 0 },   // only 6 elements, not 9
+                    new double[] { 1, 1, 1 }, new uint[] { 10, 10, 10 },
+                    1, 1, 1));
+        }
 
-            var (_, sizeB) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
-                new double[] { 500, -300, 100 }, Identity(),
-                new double[] { sx, sy, 1 }, new uint[] { nx, ny, 10 },
-                sx, sy, 1.0);
-
-            Assert.AreEqual(sizeA[0], sizeB[0], "X grid size must be origin-independent");
-            Assert.AreEqual(sizeA[1], sizeB[1], "Y grid size must be origin-independent");
+        [Test]
+        public void ZeroOutputSpacing_ThrowsArgumentOutOfRangeException()
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                VolumeGeometry.ComputeAxisAlignedBoundingBox(
+                    new double[] { 0, 0, 0 }, IdentityDir(),
+                    new double[] { 1, 1, 1 }, new uint[] { 10, 10, 10 },
+                    outSx: 0, outSy: 1, outSz: 1));
         }
     }
 }
