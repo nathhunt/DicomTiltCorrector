@@ -49,7 +49,7 @@ namespace DicomTiltCorrector
             double Sy = spacing[1];   // row spacing  (LPS-Y step per pixel)
             double Sz = spacing[2];   // slice spacing (LPS-Z step per slice)
 
-            VerifyIdentityDirection(dir);
+            DicomWriterHelpers.VerifyIdentityDirection(dir);
 
             Console.WriteLine($"[Writer] {nz} slices  |  {nx}x{ny} px  |  dz = {Sz:F4} mm");
 
@@ -91,7 +91,7 @@ namespace DicomTiltCorrector
                     new VectorInt32(new int[] { 0, 0, z }));
 
                 // 2. Copy the pixel buffer via Marshal (ITK's GetBufferAs* returns IntPtr)
-                byte[] pixelBytes = CopyPixelBuffer(plane, sliceByteCount, isSigned);
+                byte[] pixelBytes = DicomWriterHelpers.CopyPixelBuffer(plane, sliceByteCount, isSigned);
                 plane.Dispose();
 
                 // 3. Compute ImagePositionPatient for this slice.
@@ -103,7 +103,7 @@ namespace DicomTiltCorrector
                 double[] ipp = new double[] { ippX, ippY, ippZ };
 
                 // 4. Find the nearest original slice for non-geometry tag copying
-                var refSlice = FindNearestReferenceSlice(ippZ);
+                var refSlice = DicomWriterHelpers.FindNearestReferenceSlice(ippZ, _referenceSlices);
                 var refDs = refSlice.DicomFile.Dataset;
 
                 // 5. Build the output dataset
@@ -176,73 +176,6 @@ namespace DicomTiltCorrector
 
             castVolume.Dispose();
             Console.WriteLine($"[Writer] Done. {nz} slices written to: {outputFolder}");
-        }
-
-        // ── Helpers ──────────────────────────────────────────────────────────────
-
-        /// <summary>
-        /// Copy the pixel buffer of a 2-D SimpleITK image into a managed byte array.
-        /// SimpleITK's GetBufferAsXxx() methods return an IntPtr to unmanaged memory;
-        /// we use Marshal.Copy to bring it into managed space.
-        ///
-        /// The image must have already been cast to sitkInt16 or sitkUInt16 before
-        /// calling this method.  <paramref name="isSigned"/> selects which typed
-        /// buffer getter to call — both ultimately return the same unmanaged pointer
-        /// but we must call the correct one so the SWIG wrapper chooses the right
-        /// native function.
-        /// </summary>
-        private static byte[] CopyPixelBuffer(Image plane, int byteCount, bool isSigned)
-        {
-            // GetBufferAsInt16 / GetBufferAsUInt16 both return IntPtr (unmanaged ptr)
-            IntPtr ptr = isSigned
-                ? plane.GetBufferAsInt16()
-                : plane.GetBufferAsUInt16();
-
-            byte[] bytes = new byte[byteCount];
-            Marshal.Copy(ptr, bytes, 0, byteCount);
-            return bytes;
-        }
-
-        /// <summary>
-        /// Find the original slice whose Z position (IPP[2]) is closest to
-        /// <paramref name="targetZ"/> so we can copy per-slice metadata from it.
-        /// </summary>
-        private DicomSeriesLoader.SliceInfo FindNearestReferenceSlice(double targetZ)
-        {
-            DicomSeriesLoader.SliceInfo best = _referenceSlices[0];
-            double bestDist = double.MaxValue;
-
-            foreach (var s in _referenceSlices)
-            {
-                double dist = Math.Abs(s.ImagePositionPatient[2] - targetZ);
-                if (dist < bestDist)
-                {
-                    bestDist = dist;
-                    best = s;
-                }
-            }
-
-            return best;
-        }
-
-        /// <summary>
-        /// Warn if the resampled volume's direction is not the identity matrix.
-        /// This should never happen but is a useful diagnostic guard.
-        /// </summary>
-        private static void VerifyIdentityDirection(VectorDouble dir)
-        {
-            bool ok = Math.Abs(dir[0] - 1) < 1e-5 && Math.Abs(dir[1]) < 1e-5 && Math.Abs(dir[2]) < 1e-5
-                   && Math.Abs(dir[3]) < 1e-5 && Math.Abs(dir[4] - 1) < 1e-5 && Math.Abs(dir[5]) < 1e-5
-                   && Math.Abs(dir[6]) < 1e-5 && Math.Abs(dir[7]) < 1e-5 && Math.Abs(dir[8] - 1) < 1e-5;
-
-            if (!ok)
-                Console.WriteLine(
-                    $"[Writer] WARNING: resampled direction is NOT identity!\n" +
-                    $"  Row 0: ({dir[0]:F6}, {dir[1]:F6}, {dir[2]:F6})\n" +
-                    $"  Row 1: ({dir[3]:F6}, {dir[4]:F6}, {dir[5]:F6})\n" +
-                    $"  Row 2: ({dir[6]:F6}, {dir[7]:F6}, {dir[8]:F6})");
-            else
-                Console.WriteLine("[Writer] Confirmed: direction = identity  =>  IOP will be 1\\0\\0\\0\\1\\0");
         }
     }
 }

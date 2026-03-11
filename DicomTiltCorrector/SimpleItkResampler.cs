@@ -77,16 +77,6 @@ namespace DicomTiltCorrector
             Console.WriteLine($"[ITK] Input dir[1]   : ({srcDir[3]:F6}, {srcDir[4]:F6}, {srcDir[5]:F6})");
             Console.WriteLine($"[ITK] Input dir[2]   : ({srcDir[6]:F6}, {srcDir[7]:F6}, {srcDir[8]:F6})");
 
-            // ── 3. Measure tilt ────────────────────────────────────────────────
-            double tiltDeg = SliceNormalTiltDeg(srcDir);
-            Console.WriteLine($"[ITK] Tilt angle     : {tiltDeg:F4}°");
-
-            if (tiltDeg < 0.05)
-            {
-                Console.WriteLine("[ITK] Tilt is negligible — returning volume unchanged.");
-                return src;
-            }
-
             // ── 4. Choose output spacing ───────────────────────────────────────
             double outSx = srcSpacing[0];
             double outSy = srcSpacing[1];
@@ -148,19 +138,6 @@ namespace DicomTiltCorrector
 
             src.Dispose();
             return result;
-        }
-
-        // ── Private helpers ───────────────────────────────────────────────────
-
-        /// <summary>
-        /// Angle (degrees) between the volume's Z-axis (slice normal, column 2
-        /// of the direction matrix) and the LPS Z-axis (0, 0, 1).
-        /// </summary>
-        private static double SliceNormalTiltDeg(VectorDouble dir)
-        {
-            double nx = dir[2], ny = dir[5], nz = dir[8];
-            double cosAngle = Math.Abs(nz) / Math.Sqrt(nx * nx + ny * ny + nz * nz);
-            return Math.Acos(Math.Min(1.0, cosAngle)) * 180.0 / Math.PI;
         }
     }
 }

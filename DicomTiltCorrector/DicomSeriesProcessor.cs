@@ -35,19 +35,19 @@ namespace DicomTiltCorrector
             string iopStr = firstDs.GetString(DicomTag.ImageOrientationPatient)
                             ?? "1\\0\\0\\0\\1\\0";
             var (row, col) = OrientationHelper.ParseIOP(iopStr);
-            double tilt   = OrientationHelper.TiltAngleDeg(row, col);
-            int    hfSign = OrientationHelper.HeadFirstSign(row, col);
 
-            Console.WriteLine($"[Proc]  Patient entry  : {(hfSign >= 0 ? "Head-First" : "Feet-First")}");
-            Console.WriteLine($"[Proc]  Tilt           : {tilt:F3}°");
-
-            if (tilt < 0.05)
+            if (row [0] == 1 && row[1] == 0 && row[2] == 0 &&
+                col[0] == 0 && col[1] == 1 && col[2] == 0)
             {
-                Console.WriteLine("[Proc]  Series is already axial – copying files as-is.");
+                Console.WriteLine("[Proc]  Patient orientation is already HFS identity. Copying files without resampling.");
                 CopyFiles(slices, outputFolder);
                 return;
             }
-
+            else
+            {
+                Console.WriteLine("[Proc]  Detected patient orientation is NOT HFS identity. Proceeding with resampling.");
+            }
+            
             // ── Step 2: Resample via SimpleITK ────────────────────────────────
             var resampler = new SimpleItkResampler();
             Image corrected = resampler.Resample(inputFolder, sliceSpacing);

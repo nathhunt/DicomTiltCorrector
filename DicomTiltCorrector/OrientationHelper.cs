@@ -42,25 +42,5 @@ namespace DicomTiltCorrector
         /// <summary>Dot product of two 3-vectors.</summary>
         public static double Dot(double[] a, double[] b)
             => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-
-        /// <summary>
-        /// Tilt angle (degrees) between the slice normal and the LPS Z-axis (0,0,1).
-        /// Zero means pure axial; any non-zero value is the gantry tilt.
-        /// </summary>
-        public static double TiltAngleDeg(double[] row, double[] col)
-        {
-            double[] normal = SliceNormal(row, col);
-            double zDot = Math.Abs(normal[2]);
-            return Math.Acos(Math.Min(1.0, zDot)) * 180.0 / Math.PI;
-        }
-
-        /// <summary>
-        /// Returns +1 for Head-First (normal Z ≥ 0) or -1 for Feet-First.
-        /// </summary>
-        public static int HeadFirstSign(double[] row, double[] col)
-        {
-            double[] normal = SliceNormal(row, col);
-            return normal[2] >= 0 ? 1 : -1;
-        }
     }
 }

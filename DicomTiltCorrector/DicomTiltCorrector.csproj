@@ -11,6 +11,16 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <None Remove="SimpleITKCSharpNative.dll" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="SimpleITKCSharpNative.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="fo-dicom" Version="5.1.2" />
     <PackageReference Include="SimpleITK-win64-CSharp-x64" Version="1.0.0.1" />
   </ItemGroup>

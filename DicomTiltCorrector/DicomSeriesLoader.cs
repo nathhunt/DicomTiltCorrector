@@ -91,7 +91,6 @@ namespace DicomTiltCorrector
             double[] normal = OrientationHelper.SliceNormal(row, col);
 
             Console.WriteLine($"[Loader] Slice normal  : ({normal[0]:F4}, {normal[1]:F4}, {normal[2]:F4})");
-            Console.WriteLine($"[Loader] Tilt angle    : {OrientationHelper.TiltAngleDeg(row, col):F3}°");
 
             // Project each IPP onto the normal to get sort key
             foreach (var s in slices)
