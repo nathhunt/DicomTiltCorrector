@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "DicomTiltCorrector": {
+      "commandName": "Project",
+      "commandLineArgs": "\"C:\\Users\\huntelersn\\Documents\\TiltedDicom\" \"C:\\Users\\huntelersn\\Documents\\ResampledDicom\""
+    }
+  }
+}

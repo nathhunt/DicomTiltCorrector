@@ -17,7 +17,8 @@ namespace DicomTiltCorrector
     ///   ImagePositionPatient    = (originX, originY, originZ + z * Sz)
     ///
     /// All other DICOM tags are copied from the nearest original reference slice
-    /// (by Z position) and then the geometry tags are overwritten.
+    /// (by SlicePosition, i.e. projection onto the tilt normal) and then the
+    /// geometry tags are overwritten.
     /// </summary>
     public class DicomSeriesWriter
     {
@@ -59,101 +60,155 @@ namespace DicomTiltCorrector
             ushort bitsAlloc = ref0.GetSingleValueOrDefault(DicomTag.BitsAllocated, (ushort)16);
             ushort bitsStore = ref0.GetSingleValueOrDefault(DicomTag.BitsStored, (ushort)16);
             ushort highBit = ref0.GetSingleValueOrDefault(DicomTag.HighBit, (ushort)15);
-            ushort pixelRepr = ref0.GetSingleValueOrDefault(DicomTag.PixelRepresentation, (ushort)1); // 1=signed
+            ushort pixelRepr = ref0.GetSingleValueOrDefault(DicomTag.PixelRepresentation, (ushort)1);  // 1=signed
 
             double rescaleSlope = ref0.GetSingleValueOrDefault(DicomTag.RescaleSlope, 1.0);
-            double rescaleIntercept = ref0.GetSingleValueOrDefault(DicomTag.RescaleIntercept, 0.0);
+            double rescaleIntercept = ref0.GetSingleValueOrDefault(DicomTag.RescaleIntercept, -1024.0);
 
             bool isSigned = (pixelRepr == 1);
 
-            // Cast the float resampled volume to the correct 16-bit integer type
+            Console.WriteLine($"[Writer] RescaleSlope={rescaleSlope}, RescaleIntercept={rescaleIntercept}");
+
+            // ── Reverse the rescale to recover stored pixel values ────────────────
+            //
+            // SimpleITK's ImageSeriesReader applies the DICOM rescale transform when
+            // reading CT data, so the float voxels in resampledVolume are already in
+            // HU (physical units):
+            //
+            //   HU = storedValue * slope + intercept
+            //
+            // To write back the same rescale tags (slope/intercept unchanged) we must
+            // invert this before casting back to integer:
+            //
+            //   storedValue = (HU - intercept) / slope
+            Image storedVolume;
+            if (Math.Abs(rescaleSlope - 1.0) < 1e-9 && Math.Abs(rescaleIntercept) < 1e-9)
+            {
+                Console.WriteLine("[Writer] Rescale is identity, skipping inverse transform.");
+                storedVolume = SimpleITK.Cast(resampledVolume, PixelIDValueEnum.sitkFloat32);
+            }
+            else
+            {
+                Console.WriteLine("[Writer] Applying inverse rescale to recover stored pixel values.");
+                var shiftScale = new ShiftScaleImageFilter();
+                shiftScale.SetShift(-rescaleIntercept);
+                shiftScale.SetScale(1.0 / rescaleSlope);
+                storedVolume = shiftScale.Execute(resampledVolume);
+            }
+
             PixelIDValueEnum targetPixelType = isSigned
                 ? PixelIDValueEnum.sitkInt16
                 : PixelIDValueEnum.sitkUInt16;
 
-            Image castVolume = SimpleITK.Cast(resampledVolume, targetPixelType);
+            Image castVolume = SimpleITK.Cast(storedVolume, targetPixelType);
+            storedVolume.Dispose();
 
             // DICOM PixelSpacing = [rowSpacing, colSpacing]
-            //   rowSpacing = distance between row centres = Y step = Sy
-            //   colSpacing = distance between col centres = X step = Sx
             double[] pixelSpacing = new double[] { Sy, Sx };
 
             int bytesPerPixel = 2;
             int sliceByteCount = nx * ny * bytesPerPixel;
 
+            // ── Map output Z position → input SlicePosition ───────────────────────
+            //
+            // After tilt correction the output is LPS-aligned; its Z axis runs over
+            // the same physical extent of the patient as the input slice stack.
+            // The input slices are keyed by SlicePosition (projection onto the tilt
+            // normal).  To find the right reference slice for each output slice we
+            // linearly map the output LPS-Z range onto the input SlicePosition range.
+            //
+            // This is necessary because for a tilted series the input SlicePosition
+            // values differ from the raw IPP-Z values by up to several millimetres
+            // (depending on tilt angle and in-plane field of view).
+            double outZmin = origin[2];
+            double outZmax = origin[2] + (nz - 1) * Sz;
+
+            double inPosMin = _referenceSlices[0].SlicePosition;
+            double inPosMax = _referenceSlices[_referenceSlices.Length - 1].SlicePosition;
+
+            // ── One new SeriesInstanceUID for the entire corrected output ─────────
+            string newSeriesUID = DicomUID.Generate().UID;
+            int originalSeriesNumber = ref0.GetSingleValueOrDefault(DicomTag.SeriesNumber, 0);
+            string newSeriesNumber = (originalSeriesNumber + 1000).ToString();
+
+            Console.WriteLine($"[Writer] New SeriesInstanceUID: {newSeriesUID}");
+
             // ── Write one DICOM file per Z slice ─────────────────────────────────
             for (int z = 0; z < nz; z++)
             {
-                // 1. Extract 2-D plane at index z from the 3-D cast volume
+                // 1. Extract 2-D plane at index z
                 Image plane = SimpleITK.Extract(
                     castVolume,
                     new VectorUInt32(new uint[] { (uint)nx, (uint)ny, 0 }),
                     new VectorInt32(new int[] { 0, 0, z }));
 
-                // 2. Copy the pixel buffer via Marshal (ITK's GetBufferAs* returns IntPtr)
+                // 2. Copy pixel buffer
                 byte[] pixelBytes = DicomWriterHelpers.CopyPixelBuffer(plane, sliceByteCount, isSigned);
                 plane.Dispose();
 
-                // 3. Compute ImagePositionPatient for this slice.
-                //    With identity direction the grid is LPS-aligned:
-                //      IPP(z) = (originX, originY, originZ + z*Sz)
+                // 3. Compute IPP for this output slice (identity-direction volume)
                 double ippX = origin[0];
                 double ippY = origin[1];
                 double ippZ = origin[2] + z * Sz;
                 double[] ipp = new double[] { ippX, ippY, ippZ };
 
-                // 4. Find the nearest original slice for non-geometry tag copying
-                var refSlice = DicomWriterHelpers.FindNearestReferenceSlice(ippZ, _referenceSlices);
+                // 4. Map ippZ linearly onto the input SlicePosition range so that
+                //    FindNearestReferenceSlice compares apples-to-apples.
+                //
+                //    For a non-tilted series outZmin==inPosMin and outZmax==inPosMax,
+                //    so the mapping is identity.  For a tilted series the ranges may
+                //    differ slightly (AABB expansion) but the linear interpolation
+                //    gives the best-matching reference slice in all cases.
+                double mappedPosition = (nz == 1)
+                    ? inPosMin
+                    : inPosMin + (ippZ - outZmin) / (outZmax - outZmin) * (inPosMax - inPosMin);
+
+                var refSlice = DicomWriterHelpers.FindNearestReferenceSlice(mappedPosition, _referenceSlices);
                 var refDs = refSlice.DicomFile.Dataset;
 
-                // 5. Build the output dataset
+                // 5. Build output dataset
                 var outDs = new DicomDataset();
-
-                // Copy all non-geometry tags from the nearest reference slice
                 DicomTagCopier.CopyNonGeometryTags(refDs, outDs);
 
-                // 6. Write ALL geometry tags explicitly with corrected values
-                //    IOP = HFS identity axial:
-                //      row cosine = (1, 0, 0)  – rows run Left→Right
-                //      col cosine = (0, 1, 0)  – cols run Anterior→Posterior
+                // 6. Geometry tags
                 outDs.AddOrUpdate(DicomTag.ImageOrientationPatient,
                     new double[] { 1.0, 0.0, 0.0, 0.0, 1.0, 0.0 });
-
                 outDs.AddOrUpdate(DicomTag.ImagePositionPatient, ipp);
-
-                // SliceLocation = Z component of IPP for axial HFS
                 outDs.AddOrUpdate(DicomTag.SliceLocation, (decimal)ippZ);
-
                 outDs.AddOrUpdate(DicomTag.SliceThickness, (decimal)Sz);
-
+                outDs.AddOrUpdate(DicomTag.SpacingBetweenSlices, (decimal)Sz);
                 outDs.AddOrUpdate(DicomTag.PixelSpacing,
                     new decimal[] { (decimal)pixelSpacing[0], (decimal)pixelSpacing[1] });
-
                 outDs.AddOrUpdate(DicomTag.Rows, (ushort)ny);
                 outDs.AddOrUpdate(DicomTag.Columns, (ushort)nx);
 
-                // New unique SOP Instance UID per slice
+                // 7. Series identity
+                outDs.AddOrUpdate(DicomTag.SeriesInstanceUID, newSeriesUID);
+                outDs.AddOrUpdate(DicomTag.SeriesNumber, newSeriesNumber);
+
+                // 8. Per-slice UIDs
                 string newUID = DicomUID.Generate().UID;
                 outDs.AddOrUpdate(DicomTag.SOPInstanceUID, newUID);
                 outDs.AddOrUpdate(DicomTag.InstanceNumber, (z + 1).ToString());
 
-                // 7. Pixel format tags
+                // 9. Pixel format
                 outDs.AddOrUpdate(DicomTag.BitsAllocated, bitsAlloc);
                 outDs.AddOrUpdate(DicomTag.BitsStored, bitsStore);
                 outDs.AddOrUpdate(DicomTag.HighBit, highBit);
                 outDs.AddOrUpdate(DicomTag.PixelRepresentation, pixelRepr);
                 outDs.AddOrUpdate(DicomTag.SamplesPerPixel, (ushort)1);
 
-                // 8. Preserve HU calibration
-                outDs.AddOrUpdate(DicomTag.RescaleSlope, rescaleSlope.ToString("F6"));
-                outDs.AddOrUpdate(DicomTag.RescaleIntercept, rescaleIntercept.ToString("F6"));
+                // 10. HU calibration — identical to source
+                outDs.AddOrUpdate(DicomTag.RescaleSlope, (decimal)rescaleSlope);
+                outDs.AddOrUpdate(DicomTag.RescaleIntercept, (decimal)rescaleIntercept);
+                outDs.AddOrUpdate(DicomTag.RescaleType, "HU");
 
-                // 9. Pixel data — DicomOtherWord requires ushort[], reinterpret the byte buffer
+                // 11. Pixel data
                 ushort[] pixelWords = new ushort[pixelBytes.Length / 2];
                 Buffer.BlockCopy(pixelBytes, 0, pixelWords, 0, pixelBytes.Length);
                 outDs.AddOrUpdate(new DicomOtherWord(DicomTag.PixelData, pixelWords));
 
-                // 10. File meta information
+                // 12. File meta
                 var outFile = new DicomFile(outDs);
                 outFile.FileMetaInfo.TransferSyntax = DicomTransferSyntax.ExplicitVRLittleEndian;
                 outFile.FileMetaInfo.MediaStorageSOPInstanceUID =
@@ -166,7 +221,7 @@ namespace DicomTiltCorrector
                     outDs.AddOrUpdate(DicomTag.SOPClassUID, sopClass);
                 }
 
-                // 11. Save
+                // 13. Save
                 string outPath = Path.Combine(outputFolder, $"slice_{z + 1:D4}.dcm");
                 outFile.Save(outPath);
 

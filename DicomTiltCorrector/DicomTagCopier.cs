@@ -18,6 +18,7 @@ namespace DicomTiltCorrector
             DicomTag.ImagePositionPatient,
             DicomTag.SliceLocation,
             DicomTag.SliceThickness,
+            DicomTag.SpacingBetweenSlices,
             DicomTag.PixelSpacing,
             DicomTag.Rows,
             DicomTag.Columns,

@@ -14,16 +14,33 @@ namespace DicomTiltCorrector
             return bytes;
         }
 
+        /// <summary>
+        /// Find the reference slice whose <see cref="DicomSeriesLoader.SliceInfo.SlicePosition"/>
+        /// is nearest to <paramref name="targetPosition"/>.
+        ///
+        /// IMPORTANT: do NOT compare against <c>ImagePositionPatient[2]</c> (raw LPS-Z).
+        /// For a tilted series the slice stack advances along the tilt normal, not along
+        /// the LPS-Z axis, so consecutive slices differ in both X and Z.  The only
+        /// reliable scalar key is <c>SlicePosition</c> — the projection of the IPP onto
+        /// the slice normal — which is what <see cref="DicomSeriesLoader"/> already
+        /// computes and sorts by.
+        ///
+        /// The caller passes the output slice's LPS-Z as the target because, after
+        /// tilt correction, the output volume is LPS-aligned and its Z axis IS the
+        /// slice-stack axis, so output LPS-Z is a valid proxy for the original
+        /// SlicePosition (both run along the same physical extent of the patient).
+        /// </summary>
         public static DicomSeriesLoader.SliceInfo FindNearestReferenceSlice(
-            double targetZ,
-            DicomSeriesLoader.SliceInfo[] referenceSlices) // Pass the array here
+            double targetPosition,
+            DicomSeriesLoader.SliceInfo[] referenceSlices)
         {
             DicomSeriesLoader.SliceInfo best = referenceSlices[0];
             double bestDist = double.MaxValue;
 
             foreach (var s in referenceSlices)
             {
-                double dist = Math.Abs(s.ImagePositionPatient[2] - targetZ);
+                // Match on the tilt-normal projection, not on raw IPP Z.
+                double dist = Math.Abs(s.SlicePosition - targetPosition);
                 if (dist < bestDist)
                 {
                     bestDist = dist;
