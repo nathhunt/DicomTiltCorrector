@@ -50,14 +50,6 @@ namespace DicomTiltCorrector
             // Build the source 3D volume by placing each slice at its correct
             // physical Z position on a uniform grid.
             //
-            // This series is a sparse MPR: slices are acquired at 3mm intervals
-            // but not every position is present — consecutive pairs may be 3mm,
-            // 9mm, or 18mm apart (all multiples of the base spacing).  Assigning
-            // uniform spacing (totalSpan / (n-1)) would mis-place slices and
-            // cause anatomy stretching.  Instead we:
-            //   1. Use forcedSliceSpacingMm (= SliceThickness = 3mm) as the grid step
-            //   2. Compute each slice's Z index = round((IPP-Z - IPP-Z[0]) / step)
-            //   3. Leave unoccupied indices as background (air)
             //
             // This preserves the true physical inter-slice distances and lets ITK
             // resample correctly.
@@ -100,6 +92,27 @@ namespace DicomTiltCorrector
                 int total = nz * sliceFloats;
                 for (int k = 0; k < total; k++) p[k] = -1024.0f;
             }
+
+            // ── Copy each DICOM slice into its correct Z slot in the 3-D buffer ───────────
+            //
+            // For each slice we project its IPP Z coordinate onto the uniform grid by
+            // rounding to the nearest slot index:
+            //
+            //   zIdx = round( (sliceZ - z0grid) / gridStep )
+            //
+            // Slices that fall outside [0, nz) are skipped with a warning — this should
+            // not happen with a well-formed series but can occur if the loader's Z range
+            // and the grid extent disagree by more than half a grid step.
+            //
+            // Each 2-D slice is read fresh from disk, cast to float32, and memcpy'd
+            // directly into the pre-allocated float buffer at the correct Z offset.
+            // Reading slice-by-slice (rather than via ImageSeriesReader) guarantees that
+            // the file order matches the loader's sort order and avoids ITK re-sorting
+            // the files by its own internal heuristic.
+            //
+            // After the loop, occupiedCount reflects how many grid slots received real
+            // data.  Any remaining slots (occupiedCount < nz) were left at the pre-fill
+            // value of -1024.0f and will be filled by the interpolation pass that follows.
 
             int occupiedCount = 0;
             for (int i = 0; i < sortedSlices.Count; i++)
