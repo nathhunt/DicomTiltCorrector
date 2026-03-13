@@ -6,12 +6,13 @@ using DicomTiltCorrector;
 
 namespace DicomTiltCorrector.Tests
 {
-    [TestFixture]
-    public class DicomWriterHelperTests
-    {
-        // ── Helpers ───────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────
+    // Shared helpers
+    // ─────────────────────────────────────────────────────────────
 
-        private static DicomSeriesLoader.SliceInfo MakeSlice(double z)
+    internal static class DicomWriterHelperTestHelpers
+    {
+        public static DicomSeriesLoader.SliceInfo MakeSlice(double z)
         {
             var ds = new DicomDataset();
             ds.AddOrUpdate(DicomTag.SOPClassUID, DicomUID.CTImageStorage);
@@ -31,13 +32,22 @@ namespace DicomTiltCorrector.Tests
                 ImagePositionPatient = new double[] { 0, 0, z }
             };
         }
+    }
 
-        // ── FindNearestReferenceSlice ─────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────
+    // FindNearestReferenceSlice
+    // ─────────────────────────────────────────────────────────────
+
+    [TestFixture]
+    public class FindNearestReferenceSliceTests
+    {
+        private static DicomSeriesLoader.SliceInfo S(double z)
+            => DicomWriterHelperTestHelpers.MakeSlice(z);
 
         [Test]
         public void FindNearest_ExactMatch_ReturnsThatSlice()
         {
-            var slices = new[] { MakeSlice(-10.0), MakeSlice(0.0), MakeSlice(10.0) };
+            var slices = new[] { S(-10.0), S(0.0), S(10.0) };
             var result = DicomWriterHelpers.FindNearestReferenceSlice(0.0, slices);
             Assert.AreEqual(0.0, result.ImagePositionPatient[2], 1e-9);
         }
@@ -45,8 +55,7 @@ namespace DicomTiltCorrector.Tests
         [Test]
         public void FindNearest_TargetBetweenSlices_ReturnsCloser()
         {
-            // 3.0 is closer to 5.0 than to 0.0
-            var slices = new[] { MakeSlice(0.0), MakeSlice(5.0), MakeSlice(10.0) };
+            var slices = new[] { S(0.0), S(5.0), S(10.0) };
             var result = DicomWriterHelpers.FindNearestReferenceSlice(3.0, slices);
             Assert.AreEqual(5.0, result.ImagePositionPatient[2], 1e-9);
         }
@@ -54,7 +63,7 @@ namespace DicomTiltCorrector.Tests
         [Test]
         public void FindNearest_TargetBeforeFirstSlice_ReturnsFirstSlice()
         {
-            var slices = new[] { MakeSlice(10.0), MakeSlice(20.0), MakeSlice(30.0) };
+            var slices = new[] { S(10.0), S(20.0), S(30.0) };
             var result = DicomWriterHelpers.FindNearestReferenceSlice(-999.0, slices);
             Assert.AreEqual(10.0, result.ImagePositionPatient[2], 1e-9);
         }
@@ -62,7 +71,7 @@ namespace DicomTiltCorrector.Tests
         [Test]
         public void FindNearest_TargetAfterLastSlice_ReturnsLastSlice()
         {
-            var slices = new[] { MakeSlice(10.0), MakeSlice(20.0), MakeSlice(30.0) };
+            var slices = new[] { S(10.0), S(20.0), S(30.0) };
             var result = DicomWriterHelpers.FindNearestReferenceSlice(999.0, slices);
             Assert.AreEqual(30.0, result.ImagePositionPatient[2], 1e-9);
         }
@@ -70,7 +79,7 @@ namespace DicomTiltCorrector.Tests
         [Test]
         public void FindNearest_SingleSlice_ReturnsThatSlice()
         {
-            var slices = new[] { MakeSlice(42.0) };
+            var slices = new[] { S(42.0) };
             var result = DicomWriterHelpers.FindNearestReferenceSlice(0.0, slices);
             Assert.AreEqual(42.0, result.ImagePositionPatient[2], 1e-9);
         }
@@ -78,8 +87,7 @@ namespace DicomTiltCorrector.Tests
         [Test]
         public void FindNearest_NegativeZPositions_ReturnsClosest()
         {
-            // -30 is 5 mm from -25 and 20 mm from -50 → nearest is -25
-            var slices = new[] { MakeSlice(-50.0), MakeSlice(-25.0), MakeSlice(0.0) };
+            var slices = new[] { S(-50.0), S(-25.0), S(0.0) };
             var result = DicomWriterHelpers.FindNearestReferenceSlice(-30.0, slices);
             Assert.AreEqual(-25.0, result.ImagePositionPatient[2], 1e-9);
         }
@@ -87,7 +95,7 @@ namespace DicomTiltCorrector.Tests
         [Test]
         public void FindNearest_EquidistantTarget_ReturnsEitherAdjacentSlice()
         {
-            var slices = new[] { MakeSlice(0.0), MakeSlice(10.0) };
+            var slices = new[] { S(0.0), S(10.0) };
             var result = DicomWriterHelpers.FindNearestReferenceSlice(5.0, slices);
             double z = result.ImagePositionPatient[2];
             Assert.That(z == 0.0 || z == 10.0,
@@ -99,15 +107,20 @@ namespace DicomTiltCorrector.Tests
         {
             var slices = new DicomSeriesLoader.SliceInfo[100];
             for (int i = 0; i < 100; i++)
-                slices[i] = MakeSlice(i * 1.0);
+                slices[i] = S(i * 1.0);
 
             var result = DicomWriterHelpers.FindNearestReferenceSlice(73.0, slices);
             Assert.AreEqual(73.0, result.ImagePositionPatient[2], 1e-9);
         }
+    }
 
-        // ── VerifyIdentityDirection ───────────────────────────────────────────
-        // This method only logs a console warning — it never throws.
+    // ─────────────────────────────────────────────────────────────
+    // VerifyIdentityDirection
+    // ─────────────────────────────────────────────────────────────
 
+    [TestFixture]
+    public class VerifyIdentityDirectionTests
+    {
         [Test]
         public void VerifyIdentityDirection_IdentityMatrix_DoesNotThrow()
         {
@@ -135,9 +148,15 @@ namespace DicomTiltCorrector.Tests
             });
             Assert.DoesNotThrow(() => DicomWriterHelpers.VerifyIdentityDirection(dir));
         }
+    }
 
-        // ── CopyPixelBuffer ───────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────
+    // CopyPixelBuffer
+    // ─────────────────────────────────────────────────────────────
 
+    [TestFixture]
+    public class CopyPixelBufferTests
+    {
         [Test]
         public void CopyPixelBuffer_SignedInt16_RoundTrips()
         {
@@ -176,7 +195,6 @@ namespace DicomTiltCorrector.Tests
         [Test]
         public void CopyPixelBuffer_ZeroValue_ReturnsTwoZeroBytes()
         {
-            // Freshly-created ITK image is zero-initialised.
             using var img = new Image(1, 1, PixelIDValueEnum.sitkInt16);
 
             byte[] bytes = DicomWriterHelpers.CopyPixelBuffer(img, byteCount: 2, isSigned: true);
@@ -188,7 +206,6 @@ namespace DicomTiltCorrector.Tests
         [Test]
         public void CopyPixelBuffer_TwoByTwoImage_ReturnsEightBytes()
         {
-            // 2×2 pixels × 2 bytes/pixel = 8 bytes
             using var img = new Image(2, 2, PixelIDValueEnum.sitkInt16);
 
             byte[] bytes = DicomWriterHelpers.CopyPixelBuffer(img, byteCount: 8, isSigned: true);

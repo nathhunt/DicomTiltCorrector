@@ -1,17 +1,15 @@
 ﻿using NUnit.Framework;
 using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace DicomTiltCorrector.Tests
 {
-    [TestFixture]
-    public class OrientationHelperTests
-    {
-        // ── ParseIOP ──────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────
+    // ParseIOP
+    // ─────────────────────────────────────────────────────────────
 
+    [TestFixture]
+    public class ParseIopTests
+    {
         [Test]
         public void ParseIOP_StandardHFS_ReturnsTwoUnitVectors()
         {
@@ -34,9 +32,15 @@ namespace DicomTiltCorrector.Tests
             Assert.Throws<FormatException>(() =>
                 OrientationHelper.ParseIOP("1\\0\\0\\0\\1\\X"));
         }
+    }
 
-        // ── SliceNormal ───────────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────
+    // SliceNormal
+    // ─────────────────────────────────────────────────────────────
 
+    [TestFixture]
+    public class SliceNormalTests
+    {
         [Test]
         public void SliceNormal_HFS_ReturnsPositiveZAxis()
         {
@@ -83,9 +87,15 @@ namespace DicomTiltCorrector.Tests
             Assert.Throws<InvalidOperationException>(() =>
                 OrientationHelper.SliceNormal(row, col));
         }
+    }
 
-        // ── Dot ───────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────
+    // Dot
+    // ─────────────────────────────────────────────────────────────
 
+    [TestFixture]
+    public class DotTests
+    {
         [Test]
         public void Dot_OrthogonalVectors_ReturnsZero()
         {
