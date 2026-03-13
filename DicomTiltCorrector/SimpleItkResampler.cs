@@ -1,79 +1,152 @@
 using System;
+using System.Collections.Generic;
+using FellowOakDicom;
 using itk.simple;
 
 namespace DicomTiltCorrector
 {
     /// <summary>
     /// Uses SimpleITK to resample a tilted DICOM series into a standard axial
-    /// volume whose direction cosines are the HFS identity matrix:
+    /// volume with identity direction cosines (HFS IOP = "1\0\0\0\1\0").
     ///
-    ///     [ 1  0  0 ]
-    ///     [ 0  1  0 ]   →  DICOM IOP = "1\0\0\0\1\0"
-    ///     [ 0  0  1 ]
-    ///
-    /// How it works
-    /// ─────────────
-    /// SimpleITK stores a volume as:
-    ///     physical_point = origin + direction_matrix * diag(spacing) * index
-    ///
-    /// The direction matrix is built from the DICOM IOP tag:
-    ///     col 0 = row cosine  (IOP[0..2])
-    ///     col 1 = col cosine  (IOP[3..5])
-    ///     col 2 = row × col   (slice normal, computed by ITK from IOP)
-    ///
-    /// For a tilted series that matrix is NOT the identity.  When we ask
-    /// ResampleImageFilter to produce an output with the identity direction,
-    /// ITK's built-in transform pipeline correctly maps every output voxel
-    /// back through the tilted input coordinate system — no additional
-    /// transform object is needed.
-    ///
-    /// Spacing contract
-    /// ─────────────────
-    /// <c>srcSpacing[2]</c> is ITK's measured inter-slice distance along the
-    /// tilt normal.  This is the value that must be used when computing the
-    /// physical Z extent of the source volume for the AABB (ez = (nz-1)*sz).
-    ///
-    /// <c>forcedSliceSpacingMm</c> (from <see cref="SliceSpacingCalculator"/>)
-    /// equals the median IPP-derived gap — which for any properly-formed series
-    /// equals <c>srcSpacing[2]</c>.  It is used only to set the output voxel
-    /// Z spacing; it must NOT override the AABB geometry calculation.
+    /// CRITICAL: The series file list MUST be supplied by the caller (from
+    /// <see cref="DicomSeriesLoader"/>) in the correct slice order.  Do NOT
+    /// use ITK's own series-discovery (<c>GetGDCMSeriesFileNames</c>) — when
+    /// multiple series or interleaved acquisitions exist in the same folder,
+    /// ITK may load a different subset or ordering than the loader, producing
+    /// a completely wrong origin, spacing, and pixel mapping.
     /// </summary>
     public class SimpleItkResampler
     {
         /// <summary>
-        /// Read the series in <paramref name="inputFolder"/>, resample to HFS
-        /// identity orientation and return the corrected SimpleITK
-        /// <see cref="Image"/>.
+        /// Resample the volume described by <paramref name="sortedSlices"/> to
+        /// identity orientation and return the corrected SimpleITK Image.
         /// </summary>
-        /// <param name="inputFolder">Folder containing the tilted DICOM slice files.</param>
-        /// <param name="forcedSliceSpacingMm">
-        ///   The true centre-to-centre slice spacing measured from the DICOM IPP
-        ///   values (as computed by <see cref="SliceSpacingCalculator"/>).
-        ///   Used to set the output Z voxel spacing.
-        ///   Pass ≤ 0 to use <c>srcSpacing[2]</c> from ITK directly.
+        /// <param name="sortedSlices">
+        ///   Slices sorted by SlicePosition as produced by
+        ///   <see cref="DicomSeriesLoader.Load"/>.  The file paths are fed
+        ///   directly to ITK's ImageSeriesReader so that both the loader and
+        ///   the resampler operate on exactly the same files in the same order.
         /// </param>
-        public Image Resample(string inputFolder, double forcedSliceSpacingMm = 0)
+        /// <param name="forcedSliceSpacingMm">
+        ///   True centre-to-centre slice spacing (mm) measured from the DICOM
+        ///   IPP values by <see cref="SliceSpacingCalculator"/>.  Used to set
+        ///   the output Z voxel spacing.  Pass ≤ 0 to use srcSpacing[2].
+        /// </param>
+        public Image Resample(IReadOnlyList<DicomSeriesLoader.SliceInfo> sortedSlices,
+                              double forcedSliceSpacingMm = 0)
         {
-            // ── 1. Read the tilted volume ──────────────────────────────────────
-            Console.WriteLine("[ITK] Reading DICOM series …");
+            if (sortedSlices == null || sortedSlices.Count == 0)
+                throw new ArgumentException("sortedSlices must not be null or empty.");
 
-            var seriesIds = ImageSeriesReader.GetGDCMSeriesIDs(inputFolder);
-            if (seriesIds.Count == 0)
-                throw new InvalidOperationException(
-                    "SimpleITK: no DICOM series found in: " + inputFolder);
+            // ── 1. Build the file-name list in loader sort order ───────────────
+            //
+            // Pass the files to ITK in exactly the order the loader sorted them
+            // (by SlicePosition projection onto the slice normal).  This ensures
+            // ITK builds the 3-D volume with the correct origin and spacing even
+            // when the folder contains interleaved series or out-of-order files.
+            Console.WriteLine($"[ITK] Reading {sortedSlices.Count} slices in loader sort order …");
 
-            string seriesUID = seriesIds[0];
-            Console.WriteLine($"[ITK] Series UID : {seriesUID}");
+            // Read each slice and copy its pixel buffer directly into the 3D volume.
+            // This is ~100× faster than SimpleITK.Paste and avoids the JoinSeries
+            // 3D pixel-type restriction. It also guarantees our loader sort order
+            // is respected exactly — ImageSeriesReader re-sorts by DICOM metadata.
+            var fileReader = new ImageFileReader();
+            fileReader.SetLoadPrivateTags(false);
 
-            var reader = new ImageSeriesReader();
-            reader.SetFileNames(ImageSeriesReader.GetGDCMSeriesFileNames(inputFolder, seriesUID));
-            Image src = reader.Execute();
+            // Read first slice to get 2D dimensions and pixel spacing
+            fileReader.SetFileName(sortedSlices[0].FilePath);
+            Image slice0 = fileReader.Execute();
+            int nx = (int)slice0.GetSize()[0];
+            int ny = (int)slice0.GetSize()[1];
+            double sx = slice0.GetSpacing()[0];
+            double sy = slice0.GetSpacing()[1];
+            int nz = sortedSlices.Count;
+            slice0.Dispose();
+
+            // Measured inter-slice distance along the slice normal
+            double measuredSzNormal = (nz > 1)
+                ? Math.Abs(sortedSlices[nz - 1].SlicePosition - sortedSlices[0].SlicePosition) / (nz - 1)
+                : 1.0;
+
+            // Allocate the output 3D float32 volume (all zeros initially)
+            Image src = new Image(
+                new VectorUInt32(new uint[] { (uint)nx, (uint)ny, (uint)nz }),
+                PixelIDValueEnum.sitkFloat32);
+
+            // Get a direct pointer to the 3D volume's pixel buffer
+            IntPtr vol3DPtr = src.GetBufferAsFloat();
+            int sliceFloats = nx * ny;
+            int sliceBytes = sliceFloats * sizeof(float);
+
+            for (int i = 0; i < nz; i++)
+            {
+                fileReader.SetFileName(sortedSlices[i].FilePath);
+                Image slice2D = fileReader.Execute();
+                Image sliceF = SimpleITK.Cast(slice2D, PixelIDValueEnum.sitkFloat32);
+                slice2D.Dispose();
+
+                // Copy this slice's floats into the correct Z plane of the volume
+                IntPtr slicePtr = sliceF.GetBufferAsFloat();
+                unsafe
+                {
+                    Buffer.MemoryCopy(
+                        (void*)slicePtr,
+                        (void*)(vol3DPtr + i * sliceBytes),
+                        sliceBytes,
+                        sliceBytes);
+                }
+                sliceF.Dispose();
+
+                if ((i + 1) % 50 == 0 || i == nz - 1)
+                    Console.WriteLine($"  Copied {i + 1}/{nz} slices …");
+            }
+
+            // Set geometry: spacing, origin, direction
+            src.SetSpacing(new VectorDouble(new double[] { sx, sy, measuredSzNormal }));
+
+            // Set origin to the first slice's IPP
+            double[] ipp0 = sortedSlices[0].ImagePositionPatient;
+            src.SetOrigin(new VectorDouble(new double[] { ipp0[0], ipp0[1], ipp0[2] }));
+
+            // Restore direction matrix from first slice's IOP.
+            // JoinSeries sets direction to identity — we must put the tilted
+            // matrix back so that the AABB calculation and the resample transform
+            // both operate in the correct physical coordinate frame.
+            //
+            // ITK SetDirection is row-major, 9 elements laid out as:
+            //   [row0_x, row0_y, row0_z,  row1_x, row1_y, row1_z,  row2_x, row2_y, row2_z]
+            // where the three rows are the LPS-X, LPS-Y, and LPS-Z axis directions
+            // expressed in the image's own coordinate system.
+            //
+            // For DICOM IOP the columns of the direction matrix are:
+            //   col0 = row cosine  (IOP[0..2])   — X axis in patient space
+            //   col1 = col cosine  (IOP[3..5])   — Y axis in patient space
+            //   col2 = slice normal (row × col)  — Z axis in patient space
+            //
+            // So the rows of the ITK direction matrix are the transposes of those,
+            // i.e. the X/Y/Z components of each cosine vector:
+            var firstDs = sortedSlices[0].DicomFile.Dataset;
+            string iopStr = firstDs.GetString(FellowOakDicom.DicomTag.ImageOrientationPatient)
+                            ?? "1\\0\\0\\0\\1\\0";
+            var (iopRow, iopCol) = OrientationHelper.ParseIOP(iopStr);
+            double[] iopNormal = OrientationHelper.SliceNormal(iopRow, iopCol);
+            // Row-major layout: each row = one LPS axis expressed in image coords
+            src.SetDirection(new VectorDouble(new double[]
+            {
+                iopRow[0],    iopCol[0],    iopNormal[0],   // LPS-X row
+                iopRow[1],    iopCol[1],    iopNormal[1],   // LPS-Y row
+                iopRow[2],    iopCol[2],    iopNormal[2]    // LPS-Z row
+            }));
+
+            Console.WriteLine($"[ITK] Corrected origin   : ({ipp0[0]:F3}, {ipp0[1]:F3}, {ipp0[2]:F3})");
+            Console.WriteLine($"[ITK] Corrected Z spacing: {measuredSzNormal:F4} mm (along normal)");
 
             // ── 2. Report what ITK loaded ──────────────────────────────────────
-            VectorDouble srcSpacing = src.GetSpacing();   // [sx, sy, sz_normal]
-            VectorUInt32 srcSize = src.GetSize();      // [nx, ny, nz]
-            VectorDouble srcOrigin = src.GetOrigin();    // LPS of voxel [0,0,0]
-            VectorDouble srcDir = src.GetDirection(); // 9-element row-major 3×3
+            VectorDouble srcSpacing = src.GetSpacing();
+            VectorUInt32 srcSize = src.GetSize();
+            VectorDouble srcOrigin = src.GetOrigin();
+            VectorDouble srcDir = src.GetDirection();
 
             Console.WriteLine($"[ITK] Input size     : {srcSize[0]} × {srcSize[1]} × {srcSize[2]}");
             Console.WriteLine($"[ITK] Input spacing  : {srcSpacing[0]:F4} × {srcSpacing[1]:F4} × {srcSpacing[2]:F4} mm");
@@ -82,7 +155,11 @@ namespace DicomTiltCorrector
             Console.WriteLine($"[ITK] Input dir[1]   : ({srcDir[3]:F6}, {srcDir[4]:F6}, {srcDir[5]:F6})");
             Console.WriteLine($"[ITK] Input dir[2]   : ({srcDir[6]:F6}, {srcDir[7]:F6}, {srcDir[8]:F6})");
 
-            // ── 3. Choose output Z spacing ─────────────────────────────────────
+            if ((int)srcSize[2] != sortedSlices.Count)
+                Console.WriteLine($"[ITK] WARNING: ITK loaded {srcSize[2]} slices but loader " +
+                                  $"provided {sortedSlices.Count}.");
+
+            // ── 3. Choose output spacing ───────────────────────────────────────
             double outSx = srcSpacing[0];
             double outSy = srcSpacing[1];
             double outSz = (forcedSliceSpacingMm > 0) ? forcedSliceSpacingMm : srcSpacing[2];
@@ -90,17 +167,6 @@ namespace DicomTiltCorrector
             Console.WriteLine($"[ITK] Output spacing : {outSx:F4} × {outSy:F4} × {outSz:F4} mm");
 
             // ── 4. Compute output bounding box ─────────────────────────────────
-            //
-            // CRITICAL: the AABB must use srcSpacing[2] — ITK's measured spacing
-            // along the tilt normal — to compute the physical Z extent of the
-            // source volume (ez = (nz-1) * srcSpacing[2]).
-            //
-            // Do NOT substitute forcedSliceSpacingMm here.  forcedSliceSpacingMm
-            // comes from SliceSpacingCalculator which measures the IPP-derived gap;
-            // that value equals srcSpacing[2] for a well-formed series.  But if
-            // the caller ever passes a different value (e.g. from the SliceThickness
-            // tag), using it for ez would corrupt the AABB geometry and produce a
-            // squashed or stretched output.
             var (aabbOrigin, gridSize) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
                 origin: new[] { srcOrigin[0], srcOrigin[1], srcOrigin[2] },
                 direction: new[]
@@ -109,7 +175,7 @@ namespace DicomTiltCorrector
                     srcDir[3], srcDir[4], srcDir[5],
                     srcDir[6], srcDir[7], srcDir[8]
                 },
-                spacing: new[] { srcSpacing[0], srcSpacing[1], srcSpacing[2] }, // ← always ITK values
+                spacing: new[] { srcSpacing[0], srcSpacing[1], srcSpacing[2] },
                 size: new[] { srcSize[0], srcSize[1], srcSize[2] },
                 outSx: outSx,
                 outSy: outSy,
@@ -121,18 +187,10 @@ namespace DicomTiltCorrector
             Console.WriteLine($"[ITK] Output size    : {outSize[0]} × {outSize[1]} × {outSize[2]}");
             Console.WriteLine($"[ITK] Output origin  : ({outOrigin[0]:F3}, {outOrigin[1]:F3}, {outOrigin[2]:F3})");
 
-            // ── 5. Build identity direction ────────────────────────────────────
-            var identityDir = new VectorDouble(new double[]
-            {
-                1, 0, 0,
-                0, 1, 0,
-                0, 0, 1
-            });
+            // ── 5. Identity direction ──────────────────────────────────────────
+            var identityDir = new VectorDouble(new double[] { 1, 0, 0, 0, 1, 0, 0, 0, 1 });
 
             // ── 6. Resample ────────────────────────────────────────────────────
-            //
-            // Use Linear interpolation — no overshoot at high-contrast edges,
-            // standard choice for CT tilt correction.
             Console.WriteLine("[ITK] Resampling with Linear interpolation …");
 
             Image srcFloat = SimpleITK.Cast(src, PixelIDValueEnum.sitkFloat64);

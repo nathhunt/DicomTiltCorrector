@@ -23,10 +23,13 @@ namespace DicomTiltCorrector
     public class DicomSeriesWriter
     {
         private readonly DicomSeriesLoader.SliceInfo[] _referenceSlices;
+        private readonly string _correctedPatientPosition;
 
-        public DicomSeriesWriter(List<DicomSeriesLoader.SliceInfo> referenceSlices)
+        public DicomSeriesWriter(List<DicomSeriesLoader.SliceInfo> referenceSlices,
+                                 string correctedPatientPosition = "HFS")
         {
             _referenceSlices = referenceSlices.ToArray();
+            _correctedPatientPosition = correctedPatientPosition;
         }
 
         /// <summary>
@@ -181,6 +184,12 @@ namespace DicomTiltCorrector
                     new decimal[] { (decimal)pixelSpacing[0], (decimal)pixelSpacing[1] });
                 outDs.AddOrUpdate(DicomTag.Rows, (ushort)ny);
                 outDs.AddOrUpdate(DicomTag.Columns, (ushort)nx);
+
+                // 6b. Corrected patient position — must be updated to match identity IOP.
+                //     Eclipse derives the anatomical frame from PatientPosition + IOP together.
+                //     Leaving the original value (e.g. FFS) with identity IOP causes
+                //     severe display errors (squash, flip, positional shift).
+                outDs.AddOrUpdate(DicomTag.PatientPosition, _correctedPatientPosition);
 
                 // 7. Series identity
                 outDs.AddOrUpdate(DicomTag.SeriesInstanceUID, newSeriesUID);

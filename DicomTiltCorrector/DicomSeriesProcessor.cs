@@ -5,74 +5,71 @@ using itk.simple;
 
 namespace DicomTiltCorrector
 {
-    /// <summary>
-    /// Orchestrates the full tilt-correction pipeline:
-    ///   1. Load    → <see cref="DicomSeriesLoader"/>
-    ///   2. Resample → <see cref="SimpleItkResampler"/>
-    ///   3. Write   → <see cref="DicomSeriesWriter"/>
-    ///
-    /// Slice-spacing measurement is delegated to
-    /// <see cref="SliceSpacingCalculator.Compute"/> so the logic can be
-    /// unit-tested without any file-system or resampling infrastructure.
-    /// </summary>
     public class DicomSeriesProcessor
     {
         public void ProcessSeries(string inputFolder, string outputFolder)
         {
-            // ── Step 1: Load & sort reference slices ──────────────────────────
+            // ── Step 1: Load & sort ───────────────────────────────────────────
             var loader = new DicomSeriesLoader();
             var slices = loader.Load(inputFolder);
 
             if (slices.Count == 0)
                 throw new InvalidOperationException("No DICOM slices loaded.");
 
-            // ── Measure original slice spacing ────────────────────────────────
             double sliceSpacing = SliceSpacingCalculator.Compute(slices);
             Console.WriteLine($"[Proc]  Slice spacing  : {sliceSpacing:F4} mm");
 
-            // ── Detect patient orientation ────────────────────────────────────
             var firstDs = slices[0].DicomFile.Dataset;
-            string iopStr = firstDs.GetString(DicomTag.ImageOrientationPatient)
-                            ?? "1\\0\\0\\0\\1\\0";
+            string iopStr = firstDs.GetString(DicomTag.ImageOrientationPatient) ?? "1\\0\\0\\0\\1\\0";
             var (row, col) = OrientationHelper.ParseIOP(iopStr);
 
-            if (row [0] == 1 && row[1] == 0 && row[2] == 0 &&
+            if (row[0] == 1 && row[1] == 0 && row[2] == 0 &&
                 col[0] == 0 && col[1] == 1 && col[2] == 0)
             {
-                Console.WriteLine("[Proc]  Patient orientation is already HFS identity. Copying files without resampling.");
+                Console.WriteLine("[Proc]  Already HFS identity — copying without resampling.");
                 CopyFiles(slices, outputFolder);
                 return;
             }
-            else
-            {
-                Console.WriteLine("[Proc]  Detected patient orientation is NOT HFS identity. Proceeding with resampling.");
-            }
-            
-            // ── Step 2: Resample via SimpleITK ────────────────────────────────
-            var resampler = new SimpleItkResampler();
-            Image corrected = resampler.Resample(inputFolder, sliceSpacing);
 
-            // ── Step 3: Write corrected DICOM slices ──────────────────────────
-            var writer = new DicomSeriesWriter(slices);
+            Console.WriteLine("[Proc]  Non-identity IOP detected. Resampling to HFS.");
+
+            // ── Derive corrected PatientPosition ──────────────────────────────
+            //
+            // After resampling to identity IOP the output is always in standard
+            // orientation with Z increasing toward superior.  Eclipse uses
+            // PatientPosition + IOP together to set the anatomical frame —
+            // leaving FFS with identity IOP causes a severe display error.
+            string origPos = "HFS";
+            try { origPos = firstDs.GetString(DicomTag.PatientPosition) ?? "HFS"; } catch { }
+
+            // Prone is preserved; feet-first vs head-first collapses to HF after
+            // correction because identity IOP always means head-up in LPS.
+            string correctedPos = (origPos == "HFP" || origPos == "FFP") ? "HFP" : "HFS";
+            Console.WriteLine($"[Proc]  PatientPosition : {origPos} → {correctedPos}");
+
+            // ── Step 2: Resample ──────────────────────────────────────────────
+            //
+            // Pass the loader's sorted slice list directly so ITK reads the
+            // same files in the same order.  Letting ITK rediscover the series
+            // via GetGDCMSeriesFileNames risks picking a different interleaved
+            // sub-series or sort order, producing a wrong origin and spacing.
+            var resampler = new SimpleItkResampler();
+            Image corrected = resampler.Resample(slices, sliceSpacing);
+
+            // ── Step 3: Write ─────────────────────────────────────────────────
+            var writer = new DicomSeriesWriter(slices, correctedPos);
             writer.Write(corrected, outputFolder);
 
             corrected.Dispose();
         }
 
-        // ── Helpers ───────────────────────────────────────────────────────────
-
         private void CopyFiles(System.Collections.Generic.List<DicomSeriesLoader.SliceInfo> slices,
                                string outputFolder)
         {
             Directory.CreateDirectory(outputFolder);
-            int n = 0;
             foreach (var s in slices)
-            {
-                string dest = Path.Combine(outputFolder, Path.GetFileName(s.FilePath));
-                File.Copy(s.FilePath, dest, overwrite: true);
-                n++;
-            }
-            Console.WriteLine($"[Proc]  Copied {n} files to {outputFolder}");
+                File.Copy(s.FilePath, Path.Combine(outputFolder, Path.GetFileName(s.FilePath)), overwrite: true);
+            Console.WriteLine($"[Proc]  Copied {slices.Count} files to {outputFolder}");
         }
     }
 }

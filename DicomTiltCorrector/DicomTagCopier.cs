@@ -34,6 +34,9 @@ namespace DicomTiltCorrector
             DicomTag.SOPInstanceUID,
             DicomTag.InstanceNumber,
             DicomTag.SpecificCharacterSet,
+            // PatientPosition is corrected by the writer (e.g. FFS→HFS) to match
+            // the identity IOP — the original value must not be copied over it.
+            DicomTag.PatientPosition,
         };
 
         /// <summary>

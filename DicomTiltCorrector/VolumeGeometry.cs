@@ -95,9 +95,9 @@ namespace DicomTiltCorrector
 
             uint[] gridSize =
             {
-                (uint)Math.Ceiling((maxX - minX) / outSx) + 1,
-                (uint)Math.Ceiling((maxY - minY) / outSy) + 1,
-                (uint)Math.Ceiling((maxZ - minZ) / outSz) + 1
+                (uint)Math.Floor((maxX - minX) / outSx) + 1,
+                (uint)Math.Floor((maxY - minY) / outSy) + 1,
+                (uint)Math.Floor((maxZ - minZ) / outSz) + 1
             };
 
             return (aabbOrigin, gridSize);
