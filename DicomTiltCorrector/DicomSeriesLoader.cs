@@ -7,12 +7,12 @@ using FellowOakDicom;
 namespace DicomTiltCorrector
 {
     /// <summary>
-    /// Loads all DICOM files from a folder, validates they form a single series,
-    /// and returns them sorted by slice position.
+    /// Loads all DICOM files from a folder, validates they form a single series
+    /// with uniform orientation and spacing, and returns them sorted by slice position.
     ///
-    /// Slices whose ImageOrientationPatient differs from the dominant orientation
-    /// by more than a small tolerance are rejected as localizers/scouts — these
-    /// rogue slices would corrupt SlicePosition projection and spacing calculation.
+    /// Unlike the previous implementation, this class does not attempt to work around
+    /// inconsistencies. If multiple series, mixed orientations, or non-uniform spacing
+    /// are detected, an exception is thrown immediately with a clear diagnostic message.
     /// </summary>
     public class DicomSeriesLoader
     {
@@ -20,19 +20,23 @@ namespace DicomTiltCorrector
         {
             public string FilePath { get; set; } = "";
             public DicomFile DicomFile { get; set; } = null!;
-            public double SlicePosition { get; set; }   // projection onto normal
+            public double SlicePosition { get; set; }
             public double[] ImagePositionPatient { get; set; } = new double[3];
             public int InstanceNumber { get; set; }
         }
 
         // Maximum per-element sum-of-absolute-differences allowed between a
         // slice's IOP and the reference IOP before the slice is rejected.
-        // 0.01 comfortably rejects any localizer (which typically has IOP
-        // differing by ~1.0) while tolerating floating-point noise in tags.
         private const double IopTolerance = 0.01;
+
+        // Maximum deviation from the reference slice gap before spacing is
+        // considered non-uniform.
+        private const double SpacingTolerance = 0.01; // mm
 
         /// <summary>
         /// Load and sort all DICOM slices in <paramref name="folder"/>.
+        /// Throws <see cref="InvalidOperationException"/> if the folder contains
+        /// multiple series, mixed orientations, or non-uniform slice spacing.
         /// </summary>
         public List<SliceInfo> Load(string folder)
         {
@@ -97,135 +101,108 @@ namespace DicomTiltCorrector
             if (candidates.Count == 0)
                 throw new InvalidOperationException("No valid DICOM slices found in the input folder.");
 
-            // ── Determine reference IOP from the most common IOP in the set ────
-            var (refRow, refCol) = FindDominantIop(candidates);
+            // ── Validate: exactly one SeriesInstanceUID ────────────────────────
+            AssertSingleSeries(candidates);
+
+            // ── Validate: all slices share the same IOP ───────────────────────
+            var (refRow, refCol) = AssertUniformIop(candidates);
             double[] normal = OrientationHelper.SliceNormal(refRow, refCol);
 
-            Console.WriteLine($"[Loader] Reference IOP row: ({refRow[0]:F6}, {refRow[1]:F6}, {refRow[2]:F6})");
-            Console.WriteLine($"[Loader] Reference IOP col: ({refCol[0]:F6}, {refCol[1]:F6}, {refCol[2]:F6})");
-            Console.WriteLine($"[Loader] Slice normal      : ({normal[0]:F4}, {normal[1]:F4}, {normal[2]:F4})");
+            Console.WriteLine($"[Loader] IOP row   : ({refRow[0]:F6}, {refRow[1]:F6}, {refRow[2]:F6})");
+            Console.WriteLine($"[Loader] IOP col   : ({refCol[0]:F6}, {refCol[1]:F6}, {refCol[2]:F6})");
+            Console.WriteLine($"[Loader] Normal    : ({normal[0]:F4}, {normal[1]:F4}, {normal[2]:F4})");
+            Console.WriteLine($"[Loader] Loaded {candidates.Count} valid DICOM slices.");
 
-            // ── Pass 2: filter by dominant SeriesInstanceUID then IOP ─────────
-            //
-            // Multiple series with the same IOP can coexist in the same folder
-            // (e.g. a thin-slice acquisition alongside an MPR reconstruction).
-            // ImageSeriesReader filters by SeriesInstanceUID automatically; we
-            // must do the same or we mix slices from different series, producing
-            // wrong spacing and internal anatomy distortion after resampling.
-            string dominantSeriesUID = FindDominantSeriesUID(candidates);
-            Console.WriteLine($"[Loader] Dominant SeriesInstanceUID: {dominantSeriesUID}");
-
-            var slices = new List<SliceInfo>();
-
+            // ── Compute slice positions and sort ──────────────────────────────
             foreach (var s in candidates)
-            {
-                var ds = s.DicomFile.Dataset;
-
-                // SeriesInstanceUID filter
-                string seriesUID = ds.GetString(DicomTag.SeriesInstanceUID) ?? "";
-                if (seriesUID != dominantSeriesUID)
-                {
-                    Console.WriteLine($"  [SKIP] Wrong series UID: {Path.GetFileName(s.FilePath)}");
-                    continue;
-                }
-
-                // IOP filter
-                string iopStr = ds.GetString(DicomTag.ImageOrientationPatient)!;
-                var (sRow, sCol) = OrientationHelper.ParseIOP(iopStr);
-                double diff = Math.Abs(sRow[0] - refRow[0]) + Math.Abs(sRow[1] - refRow[1]) + Math.Abs(sRow[2] - refRow[2])
-                            + Math.Abs(sCol[0] - refCol[0]) + Math.Abs(sCol[1] - refCol[1]) + Math.Abs(sCol[2] - refCol[2]);
-                if (diff > IopTolerance)
-                {
-                    Console.WriteLine($"  [SKIP] IOP mismatch: {Path.GetFileName(s.FilePath)}  diff={diff:F4}");
-                    continue;
-                }
-
-                slices.Add(s);
-            }
-
-            if (slices.Count == 0)
-                throw new InvalidOperationException("No slices survived IOP consistency check.");
-
-            Console.WriteLine($"[Loader] Loaded {slices.Count} valid DICOM slices.");
-
-            // Compute SlicePosition for each slice (projection onto slice normal).
-            foreach (var s in slices)
                 s.SlicePosition = OrientationHelper.Dot(s.ImagePositionPatient, normal);
 
-            // Sort by SlicePosition so the volume is laid out low-Z to high-Z.
-            // Use InstanceNumber as tiebreaker for slices at the same position.
-            // Sort by raw IPP-Z — this matches GDCM/ITK's default ordering
-            // and is correct for this series where SlicePosition projection
-            // gives non-uniform gaps due to the tilt geometry.
-            slices.Sort((a, b) => a.ImagePositionPatient[2].CompareTo(b.ImagePositionPatient[2]));
+            candidates.Sort((a, b) => a.ImagePositionPatient[2].CompareTo(b.ImagePositionPatient[2]));
 
-            // Compute SlicePosition for each slice (used by writer reference matching)
-            foreach (var s in slices)
-                s.SlicePosition = OrientationHelper.Dot(s.ImagePositionPatient, normal);
+            // ── Validate: uniform slice spacing ───────────────────────────────
+            AssertUniformSpacing(candidates);
 
-            double firstPos = slices[0].SlicePosition;
-            double lastPos = slices[slices.Count - 1].SlicePosition;
-            Console.WriteLine($"[Loader] Slice positions: {firstPos:F3} → {lastPos:F3} mm ({slices.Count} slices)");
+            double firstPos = candidates[0].SlicePosition;
+            double lastPos = candidates[candidates.Count - 1].SlicePosition;
+            Console.WriteLine($"[Loader] Slice positions: {firstPos:F3} → {lastPos:F3} mm ({candidates.Count} slices)");
 
-            return slices;
+            return candidates;
         }
 
-        // ── Helpers ───────────────────────────────────────────────────────────
+        // ── Validators ────────────────────────────────────────────────────────
 
         /// <summary>
-        /// Returns the SeriesInstanceUID that appears most frequently among
-        /// the candidates.  This matches the behaviour of ITK's ImageSeriesReader,
-        /// which groups files by SeriesInstanceUID before sorting.
+        /// Throws if more than one SeriesInstanceUID is present in the candidate list.
         /// </summary>
-        private static string FindDominantSeriesUID(List<SliceInfo> candidates)
+        private static void AssertSingleSeries(List<SliceInfo> candidates)
         {
-            var counts = new Dictionary<string, int>();
-            foreach (var s in candidates)
-            {
-                string uid = s.DicomFile.Dataset.GetString(DicomTag.SeriesInstanceUID) ?? "";
-                counts.TryGetValue(uid, out int n);
-                counts[uid] = n + 1;
-            }
-            return counts.OrderByDescending(kv => kv.Value).First().Key;
+            var uids = candidates
+                .Select(s => s.DicomFile.Dataset.GetString(DicomTag.SeriesInstanceUID) ?? "")
+                .Distinct()
+                .OrderBy(u => u)
+                .ToList();
+
+            if (uids.Count > 1)
+                throw new InvalidOperationException(
+                    $"Folder contains {uids.Count} distinct SeriesInstanceUIDs. " +
+                    $"Please provide a folder with exactly one series.\n" +
+                    $"  UIDs found:\n" +
+                    string.Join("\n", uids.Select(u => $"    {u}")));
         }
 
         /// <summary>
-        /// string as a bucket key.  The bucket with the most slices wins and
-        /// its mean IOP is returned as the reference orientation.
+        /// Throws if any slice's IOP differs from the first slice's IOP by more
+        /// than <see cref="IopTolerance"/>. Returns the reference IOP on success.
         /// </summary>
-        private static (double[] row, double[] col) FindDominantIop(List<SliceInfo> candidates)
+        private static (double[] row, double[] col) AssertUniformIop(List<SliceInfo> candidates)
         {
-            var buckets = new Dictionary<string, List<(double[] row, double[] col)>>();
+            string iopStr0 = candidates[0].DicomFile.Dataset.GetString(DicomTag.ImageOrientationPatient)!;
+            var (refRow, refCol) = OrientationHelper.ParseIOP(iopStr0);
 
             foreach (var s in candidates)
             {
                 string iopStr = s.DicomFile.Dataset.GetString(DicomTag.ImageOrientationPatient)!;
                 var (row, col) = OrientationHelper.ParseIOP(iopStr);
 
-                // Quantise to 3 dp for bucketing
-                string key = string.Join("|", row.Concat(col).Select(v => Math.Round(v, 3)));
+                double diff = Math.Abs(row[0] - refRow[0]) + Math.Abs(row[1] - refRow[1]) + Math.Abs(row[2] - refRow[2])
+                            + Math.Abs(col[0] - refCol[0]) + Math.Abs(col[1] - refCol[1]) + Math.Abs(col[2] - refCol[2]);
 
-                if (!buckets.ContainsKey(key))
-                    buckets[key] = new List<(double[], double[])>();
-
-                buckets[key].Add((row, col));
+                if (diff > IopTolerance)
+                    throw new InvalidOperationException(
+                        $"IOP mismatch on slice '{Path.GetFileName(s.FilePath)}' (diff={diff:F4}). " +
+                        $"All slices must share the same ImageOrientationPatient.\n" +
+                        $"  Reference : [{string.Join(", ", refRow.Concat(refCol).Select(v => v.ToString("F6")))}]\n" +
+                        $"  This slice: [{string.Join(", ", row.Concat(col).Select(v => v.ToString("F6")))}]");
             }
 
-            // Pick the largest bucket
-            var best = buckets.OrderByDescending(kv => kv.Value.Count).First().Value;
+            return (refRow, refCol);
+        }
 
-            // Average the raw values for a clean reference
-            double[] meanRow = new double[3];
-            double[] meanCol = new double[3];
-            foreach (var (r, c) in best)
+        /// <summary>
+        /// Throws if the gap between any two consecutive slices deviates from the
+        /// first gap by more than <see cref="SpacingTolerance"/> mm.
+        /// Assumes slices are already sorted by position.
+        /// </summary>
+        private static void AssertUniformSpacing(List<SliceInfo> slices)
+        {
+            if (slices.Count < 2) return;
+
+            double refGap = slices[1].SlicePosition - slices[0].SlicePosition;
+
+            for (int i = 1; i < slices.Count - 1; i++)
             {
-                for (int i = 0; i < 3; i++) { meanRow[i] += r[i]; meanCol[i] += c[i]; }
+                double gap = slices[i + 1].SlicePosition - slices[i].SlicePosition;
+                double delta = Math.Abs(gap - refGap);
+
+                if (delta > SpacingTolerance)
+                    throw new InvalidOperationException(
+                        $"Non-uniform slice spacing detected between slices {i} and {i + 1} " +
+                        $"('{Path.GetFileName(slices[i].FilePath)}' → '{Path.GetFileName(slices[i + 1].FilePath)}').\n" +
+                        $"  Expected gap : {refGap:F4} mm\n" +
+                        $"  Actual gap   : {gap:F4} mm\n" +
+                        $"  Delta        : {delta:F4} mm\n" +
+                        $"The series may contain gaps, duplicate slices, or mixed acquisitions.");
             }
-            for (int i = 0; i < 3; i++) { meanRow[i] /= best.Count; meanCol[i] /= best.Count; }
-
-            Console.WriteLine($"[Loader] Dominant IOP bucket: {best.Count}/{candidates.Count} slices");
-
-            return (meanRow, meanCol);
         }
     }
 }
