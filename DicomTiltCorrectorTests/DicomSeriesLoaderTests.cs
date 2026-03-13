@@ -16,17 +16,19 @@ namespace DicomTiltCorrector.Tests
 
         private static readonly double[] HfsIop = { 1, 0, 0, 0, 1, 0 };
 
-        /// <summary>
-        /// Write a minimal valid DICOM file that the loader will accept:
-        /// has PixelData, ImagePositionPatient, and ImageOrientationPatient.
-        /// </summary>
-        private static void WriteDicomSlice(string path, double[] ipp, double[] iop)
+        // Shared series UID so all slices in one test belong to the same series
+        private static readonly string SharedSeriesUID = DicomUID.Generate().UID;
+
+        private static void WriteDicomSlice(string path, double[] ipp, double[] iop,
+                                            string? seriesUid = null)
         {
             var sopInstanceUid = DicomUID.Generate();
 
             var ds = new DicomDataset();
             ds.AddOrUpdate(DicomTag.SOPClassUID, DicomUID.CTImageStorage);
             ds.AddOrUpdate(DicomTag.SOPInstanceUID, sopInstanceUid);
+            ds.AddOrUpdate(DicomTag.StudyInstanceUID, DicomUID.Generate());
+            ds.AddOrUpdate(DicomTag.SeriesInstanceUID, seriesUid ?? SharedSeriesUID); // ← shared
             ds.AddOrUpdate(DicomTag.ImagePositionPatient, ipp);
             ds.AddOrUpdate(DicomTag.ImageOrientationPatient, iop);
             ds.AddOrUpdate(DicomTag.Rows, (ushort)2);
