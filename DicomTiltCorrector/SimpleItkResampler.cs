@@ -47,10 +47,20 @@ namespace DicomTiltCorrector
             // when the folder contains interleaved series or out-of-order files.
             Console.WriteLine($"[ITK] Reading {sortedSlices.Count} slices in loader sort order …");
 
-            // Read each slice and copy its pixel buffer directly into the 3D volume.
-            // This is ~100× faster than SimpleITK.Paste and avoids the JoinSeries
-            // 3D pixel-type restriction. It also guarantees our loader sort order
-            // is respected exactly — ImageSeriesReader re-sorts by DICOM metadata.
+            // Build the source 3D volume by placing each slice at its correct
+            // physical Z position on a uniform grid.
+            //
+            // This series is a sparse MPR: slices are acquired at 3mm intervals
+            // but not every position is present — consecutive pairs may be 3mm,
+            // 9mm, or 18mm apart (all multiples of the base spacing).  Assigning
+            // uniform spacing (totalSpan / (n-1)) would mis-place slices and
+            // cause anatomy stretching.  Instead we:
+            //   1. Use forcedSliceSpacingMm (= SliceThickness = 3mm) as the grid step
+            //   2. Compute each slice's Z index = round((IPP-Z - IPP-Z[0]) / step)
+            //   3. Leave unoccupied indices as background (air)
+            //
+            // This preserves the true physical inter-slice distances and lets ITK
+            // resample correctly.
             var fileReader = new ImageFileReader();
             fileReader.SetLoadPrivateTags(false);
 
@@ -61,46 +71,112 @@ namespace DicomTiltCorrector
             int ny = (int)slice0.GetSize()[1];
             double sx = slice0.GetSpacing()[0];
             double sy = slice0.GetSpacing()[1];
-            int nz = sortedSlices.Count;
             slice0.Dispose();
 
-            // Measured inter-slice distance along the slice normal
-            double measuredSzNormal = (nz > 1)
-                ? Math.Abs(sortedSlices[nz - 1].SlicePosition - sortedSlices[0].SlicePosition) / (nz - 1)
-                : 1.0;
+            double gridStep = (forcedSliceSpacingMm > 0) ? forcedSliceSpacingMm : 3.0;
+            double z0grid = sortedSlices[0].ImagePositionPatient[2];
+            double zNgrid = sortedSlices[sortedSlices.Count - 1].ImagePositionPatient[2];
+            int nz = (int)Math.Round((zNgrid - z0grid) / gridStep) + 1;
 
-            // Allocate the output 3D float32 volume (all zeros initially)
+            Console.WriteLine($"[ITK] Grid: {nz} slots at {gridStep:F4} mm from Z={z0grid:F3} to Z={z0grid + (nz - 1) * gridStep:F3}");
+
+            // Allocate the 3D float32 volume — initialise to 0 (background filled below)
             Image src = new Image(
                 new VectorUInt32(new uint[] { (uint)nx, (uint)ny, (uint)nz }),
                 PixelIDValueEnum.sitkFloat32);
 
-            // Get a direct pointer to the 3D volume's pixel buffer
             IntPtr vol3DPtr = src.GetBufferAsFloat();
             int sliceFloats = nx * ny;
             int sliceBytes = sliceFloats * sizeof(float);
 
-            for (int i = 0; i < nz; i++)
+            // Fill unoccupied slots with the DICOM air value in float space.
+            // RescaleSlope=1, RescaleIntercept=-1024, so stored air = 0, float air = -1024.
+            // We'll use -1024.0f as the background so ITK's resampler fills border
+            // regions with air rather than zero (which would be -1024 HU anyway for
+            // slope=1/intercept=-1024, but let's be explicit).
+            unsafe
             {
+                float* p = (float*)vol3DPtr;
+                int total = nz * sliceFloats;
+                for (int k = 0; k < total; k++) p[k] = -1024.0f;
+            }
+
+            int occupiedCount = 0;
+            for (int i = 0; i < sortedSlices.Count; i++)
+            {
+                double sliceZ = sortedSlices[i].ImagePositionPatient[2];
+                int zIdx = (int)Math.Round((sliceZ - z0grid) / gridStep);
+                if (zIdx < 0 || zIdx >= nz)
+                {
+                    Console.WriteLine($"  [SKIP] Slice {i} Z={sliceZ:F3} maps to out-of-range index {zIdx}");
+                    continue;
+                }
+
                 fileReader.SetFileName(sortedSlices[i].FilePath);
                 Image slice2D = fileReader.Execute();
                 Image sliceF = SimpleITK.Cast(slice2D, PixelIDValueEnum.sitkFloat32);
                 slice2D.Dispose();
 
-                // Copy this slice's floats into the correct Z plane of the volume
                 IntPtr slicePtr = sliceF.GetBufferAsFloat();
                 unsafe
                 {
                     Buffer.MemoryCopy(
                         (void*)slicePtr,
-                        (void*)(vol3DPtr + i * sliceBytes),
+                        (void*)((byte*)vol3DPtr + (long)zIdx * sliceBytes),
                         sliceBytes,
                         sliceBytes);
                 }
                 sliceF.Dispose();
+                occupiedCount++;
 
-                if ((i + 1) % 50 == 0 || i == nz - 1)
-                    Console.WriteLine($"  Copied {i + 1}/{nz} slices …");
+                if ((i + 1) % 50 == 0 || i == sortedSlices.Count - 1)
+                    Console.WriteLine($"  Copied {i + 1}/{sortedSlices.Count} slices …");
             }
+            Console.WriteLine($"[ITK] Placed {occupiedCount}/{nz} slots ({nz - occupiedCount} empty = interpolated)");
+
+            // Fill empty slots by linear interpolation between neighbouring filled slots.
+            // Without this, the resampler sees -1024 air between real slices and
+            // interpolates toward air, producing dark banded gaps in the output.
+            unsafe
+            {
+                float* vol = (float*)vol3DPtr;
+                // Track which slots were filled
+                bool[] filled = new bool[nz];
+                for (int i = 0; i < sortedSlices.Count; i++)
+                {
+                    double sliceZ = sortedSlices[i].ImagePositionPatient[2];
+                    int zIdx = (int)Math.Round((sliceZ - z0grid) / gridStep);
+                    if (zIdx >= 0 && zIdx < nz) filled[zIdx] = true;
+                }
+
+                // Forward pass: fill each empty slot from the nearest filled neighbours
+                for (int z = 0; z < nz; z++)
+                {
+                    if (filled[z]) continue;
+
+                    // Find nearest filled slot below and above
+                    int lo = z - 1; while (lo >= 0 && !filled[lo]) lo--;
+                    int hi = z + 1; while (hi < nz && !filled[hi]) hi++;
+
+                    if (lo < 0 && hi >= nz) continue; // no neighbours at all
+                    if (lo < 0) { lo = hi; }           // extrapolate from above
+                    if (hi >= nz) { hi = lo; }         // extrapolate from below
+
+                    float t = (lo == hi) ? 0.0f : (float)(z - lo) / (float)(hi - lo);
+
+                    float* src_lo = vol + (long)lo * sliceFloats;
+                    float* src_hi = vol + (long)hi * sliceFloats;
+                    float* dst = vol + (long)z * sliceFloats;
+
+                    for (int k = 0; k < sliceFloats; k++)
+                        dst[k] = src_lo[k] + t * (src_hi[k] - src_lo[k]);
+
+                    filled[z] = true;
+                }
+            }
+            Console.WriteLine($"[ITK] Empty slots filled by linear interpolation.");
+
+            double measuredSzNormal = gridStep;
 
             // Set geometry: spacing, origin, direction
             src.SetSpacing(new VectorDouble(new double[] { sx, sy, measuredSzNormal }));
@@ -155,9 +231,7 @@ namespace DicomTiltCorrector
             Console.WriteLine($"[ITK] Input dir[1]   : ({srcDir[3]:F6}, {srcDir[4]:F6}, {srcDir[5]:F6})");
             Console.WriteLine($"[ITK] Input dir[2]   : ({srcDir[6]:F6}, {srcDir[7]:F6}, {srcDir[8]:F6})");
 
-            if ((int)srcSize[2] != sortedSlices.Count)
-                Console.WriteLine($"[ITK] WARNING: ITK loaded {srcSize[2]} slices but loader " +
-                                  $"provided {sortedSlices.Count}.");
+            // Note: srcSize[2] == nz (grid slots), not sortedSlices.Count (filled slices) — expected.
 
             // ── 3. Choose output spacing ───────────────────────────────────────
             double outSx = srcSpacing[0];

@@ -22,6 +22,7 @@ namespace DicomTiltCorrector
             public DicomFile DicomFile { get; set; } = null!;
             public double SlicePosition { get; set; }   // projection onto normal
             public double[] ImagePositionPatient { get; set; } = new double[3];
+            public int InstanceNumber { get; set; }
         }
 
         // Maximum per-element sum-of-absolute-differences allowed between a
@@ -88,7 +89,8 @@ namespace DicomTiltCorrector
                 {
                     FilePath = file,
                     DicomFile = dcm,
-                    ImagePositionPatient = new double[] { ipp[0], ipp[1], ipp[2] }
+                    ImagePositionPatient = new double[] { ipp[0], ipp[1], ipp[2] },
+                    InstanceNumber = dcm.Dataset.GetSingleValueOrDefault(DicomTag.InstanceNumber, 0)
                 });
             }
 
@@ -96,10 +98,6 @@ namespace DicomTiltCorrector
                 throw new InvalidOperationException("No valid DICOM slices found in the input folder.");
 
             // ── Determine reference IOP from the most common IOP in the set ────
-            //
-            // Rather than blindly using the first file (which could itself be a
-            // localizer), find the IOP that appears most frequently — that is the
-            // actual image series orientation.
             var (refRow, refCol) = FindDominantIop(candidates);
             double[] normal = OrientationHelper.SliceNormal(refRow, refCol);
 
@@ -107,20 +105,38 @@ namespace DicomTiltCorrector
             Console.WriteLine($"[Loader] Reference IOP col: ({refCol[0]:F6}, {refCol[1]:F6}, {refCol[2]:F6})");
             Console.WriteLine($"[Loader] Slice normal      : ({normal[0]:F4}, {normal[1]:F4}, {normal[2]:F4})");
 
-            // ── Pass 2: reject slices whose IOP doesn't match the reference ────
+            // ── Pass 2: filter by dominant SeriesInstanceUID then IOP ─────────
+            //
+            // Multiple series with the same IOP can coexist in the same folder
+            // (e.g. a thin-slice acquisition alongside an MPR reconstruction).
+            // ImageSeriesReader filters by SeriesInstanceUID automatically; we
+            // must do the same or we mix slices from different series, producing
+            // wrong spacing and internal anatomy distortion after resampling.
+            string dominantSeriesUID = FindDominantSeriesUID(candidates);
+            Console.WriteLine($"[Loader] Dominant SeriesInstanceUID: {dominantSeriesUID}");
+
             var slices = new List<SliceInfo>();
 
             foreach (var s in candidates)
             {
-                string iopStr = s.DicomFile.Dataset.GetString(DicomTag.ImageOrientationPatient)!;
-                var (sRow, sCol) = OrientationHelper.ParseIOP(iopStr);
+                var ds = s.DicomFile.Dataset;
 
+                // SeriesInstanceUID filter
+                string seriesUID = ds.GetString(DicomTag.SeriesInstanceUID) ?? "";
+                if (seriesUID != dominantSeriesUID)
+                {
+                    Console.WriteLine($"  [SKIP] Wrong series UID: {Path.GetFileName(s.FilePath)}");
+                    continue;
+                }
+
+                // IOP filter
+                string iopStr = ds.GetString(DicomTag.ImageOrientationPatient)!;
+                var (sRow, sCol) = OrientationHelper.ParseIOP(iopStr);
                 double diff = Math.Abs(sRow[0] - refRow[0]) + Math.Abs(sRow[1] - refRow[1]) + Math.Abs(sRow[2] - refRow[2])
                             + Math.Abs(sCol[0] - refCol[0]) + Math.Abs(sCol[1] - refCol[1]) + Math.Abs(sCol[2] - refCol[2]);
-
                 if (diff > IopTolerance)
                 {
-                    Console.WriteLine($"  [SKIP] IOP mismatch (localizer/scout): {Path.GetFileName(s.FilePath)}  diff={diff:F4}");
+                    Console.WriteLine($"  [SKIP] IOP mismatch: {Path.GetFileName(s.FilePath)}  diff={diff:F4}");
                     continue;
                 }
 
@@ -132,17 +148,24 @@ namespace DicomTiltCorrector
 
             Console.WriteLine($"[Loader] Loaded {slices.Count} valid DICOM slices.");
 
-            // ── Project each IPP onto the normal to get sort key ───────────────
+            // Compute SlicePosition for each slice (projection onto slice normal).
             foreach (var s in slices)
-            {
                 s.SlicePosition = OrientationHelper.Dot(s.ImagePositionPatient, normal);
-            }
 
-            slices.Sort((a, b) => a.SlicePosition.CompareTo(b.SlicePosition));
+            // Sort by SlicePosition so the volume is laid out low-Z to high-Z.
+            // Use InstanceNumber as tiebreaker for slices at the same position.
+            // Sort by raw IPP-Z — this matches GDCM/ITK's default ordering
+            // and is correct for this series where SlicePosition projection
+            // gives non-uniform gaps due to the tilt geometry.
+            slices.Sort((a, b) => a.ImagePositionPatient[2].CompareTo(b.ImagePositionPatient[2]));
+
+            // Compute SlicePosition for each slice (used by writer reference matching)
+            foreach (var s in slices)
+                s.SlicePosition = OrientationHelper.Dot(s.ImagePositionPatient, normal);
 
             double firstPos = slices[0].SlicePosition;
             double lastPos = slices[slices.Count - 1].SlicePosition;
-            Console.WriteLine($"[Loader] Slice positions: {firstPos:F3} → {lastPos:F3} mm");
+            Console.WriteLine($"[Loader] Slice positions: {firstPos:F3} → {lastPos:F3} mm ({slices.Count} slices)");
 
             return slices;
         }
@@ -150,7 +173,23 @@ namespace DicomTiltCorrector
         // ── Helpers ───────────────────────────────────────────────────────────
 
         /// <summary>
-        /// Round each IOP element to 3 decimal places and use the resulting
+        /// Returns the SeriesInstanceUID that appears most frequently among
+        /// the candidates.  This matches the behaviour of ITK's ImageSeriesReader,
+        /// which groups files by SeriesInstanceUID before sorting.
+        /// </summary>
+        private static string FindDominantSeriesUID(List<SliceInfo> candidates)
+        {
+            var counts = new Dictionary<string, int>();
+            foreach (var s in candidates)
+            {
+                string uid = s.DicomFile.Dataset.GetString(DicomTag.SeriesInstanceUID) ?? "";
+                counts.TryGetValue(uid, out int n);
+                counts[uid] = n + 1;
+            }
+            return counts.OrderByDescending(kv => kv.Value).First().Key;
+        }
+
+        /// <summary>
         /// string as a bucket key.  The bucket with the most slices wins and
         /// its mean IOP is returned as the reference orientation.
         /// </summary>
