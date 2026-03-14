@@ -45,7 +45,7 @@ namespace DicomTiltCorrector
             // Prone is preserved; feet-first vs head-first collapses to HF after
             // correction because identity IOP always means head-up in LPS.
             string correctedPos = (origPos == "HFP" || origPos == "FFP") ? "HFP" : "HFS";
-            Console.WriteLine($"[Proc]  PatientPosition : {origPos} → {correctedPos}");
+            Console.WriteLine($"[Proc]  PatientPosition : {origPos} -> {correctedPos}");
 
             // ── Step 2: Resample ──────────────────────────────────────────────
             //

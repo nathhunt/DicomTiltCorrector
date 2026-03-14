@@ -12,7 +12,7 @@ namespace DicomTiltCorrector
     public static class DicomTagCopier
     {
         // Tags whose values change after resampling — excluded from blind copy
-        private static readonly HashSet<DicomTag> GeometryTags = new HashSet<DicomTag>
+        private static readonly HashSet<DicomTag> ExcludedTags = new HashSet<DicomTag>
         {
             DicomTag.ImageOrientationPatient,
             DicomTag.ImagePositionPatient,
@@ -26,17 +26,11 @@ namespace DicomTiltCorrector
             DicomTag.NumberOfFrames,
             DicomTag.LargestImagePixelValue,
             DicomTag.SmallestImagePixelValue,
-        };
-
-        // Tags regenerated per-slice by the writer — excluded from blind copy
-        private static readonly HashSet<DicomTag> RegeneratedTags = new HashSet<DicomTag>
-        {
             DicomTag.SOPInstanceUID,
             DicomTag.InstanceNumber,
             DicomTag.SpecificCharacterSet,
-            // PatientPosition is corrected by the writer (e.g. FFS→HFS) to match
-            // the identity IOP — the original value must not be copied over it.
             DicomTag.PatientPosition,
+            DicomTag.SeriesDescription,
         };
 
         /// <summary>
@@ -50,8 +44,7 @@ namespace DicomTiltCorrector
                 var tag = item.Tag;
 
                 if (tag == DicomTag.PixelData) continue;
-                if (GeometryTags.Contains(tag)) continue;
-                if (RegeneratedTags.Contains(tag)) continue;
+                if (ExcludedTags.Contains(tag)) continue;
                 if (tag.Element == 0x0000) continue; // obsolete group-length tags
 
                 try

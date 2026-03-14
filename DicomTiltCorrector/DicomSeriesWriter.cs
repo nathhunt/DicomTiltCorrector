@@ -39,6 +39,9 @@ namespace DicomTiltCorrector
         {
             Directory.CreateDirectory(outputFolder);
 
+            if (Directory.GetFiles(outputFolder).Length > 0)
+                throw new InvalidOperationException($"Output folder is not empty: {outputFolder}");
+
             // ── Output grid parameters from the identity-direction resampled volume ──
             VectorDouble spacing = resampledVolume.GetSpacing();
             VectorUInt32 size = resampledVolume.GetSize();
@@ -195,6 +198,13 @@ namespace DicomTiltCorrector
                 outDs.AddOrUpdate(DicomTag.SeriesInstanceUID, newSeriesUID);
                 outDs.AddOrUpdate(DicomTag.SeriesNumber, newSeriesNumber);
 
+                string desc = refDs.TryGetValue<string>(DicomTag.SeriesDescription, 0, out string value) 
+                    ? value.Trim() 
+                    : string.Empty;
+                string suffix = desc.Length > 0 ? "-Rsmpld" : "Rsmpld";
+                string newDescription = desc.Substring(0, Math.Min(desc.Length, 64 - suffix.Length)) + suffix;
+                outDs.AddOrUpdate(DicomTag.SeriesDescription, newDescription);
+
                 // 8. Per-slice UIDs
                 string newUID = DicomUID.Generate().UID;
                 outDs.AddOrUpdate(DicomTag.SOPInstanceUID, newUID);
@@ -231,7 +241,7 @@ namespace DicomTiltCorrector
                 }
 
                 // 13. Save
-                string outPath = Path.Combine(outputFolder, $"slice_{z + 1:D4}.dcm");
+                string outPath = Path.Combine(outputFolder, $"CT_slice_{z + 1:D4}.dcm");
                 outFile.Save(outPath);
 
                 if ((z + 1) % 25 == 0 || z == nz - 1)
