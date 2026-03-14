@@ -1,178 +1,110 @@
+I'm hitting a container rate limit — I'll write the README as a markdown file directly in the meantime and present it to you.I'm still hitting the rate limit on the container. Here's the full README — you can copy it directly:
+
+---
+
 # DICOM Tilt Corrector
 
-A .NET Framework 4.8 C# console application that removes gantry tilt from DICOM CT series
-(Head-First Supine / Feet-First Supine or equivalent) and re-exports the corrected slices
-with all original DICOM tags preserved and geometry tags correctly patched.
+A command-line tool that removes CT gantry tilt from DICOM series by resampling the volume into standard HFS axial orientation with identity direction cosines (`ImageOrientationPatient = 1\0\0\0\1\0`).
 
----
+## Overview
 
-## What It Does
+CT scanners can acquire images with the gantry tilted relative to the patient axis. While this is physically correct, many downstream applications — including radiation treatment planning systems such as Eclipse — require a standard non-tilted axial orientation. This tool corrects that tilt by:
 
-1. **Loads** all DICOM slices from an input folder and sorts them by physical slice position
-   (using the `ImagePositionPatient` tag projected onto the slice normal).
+1. Loading and validating all DICOM slices from an input folder
+2. Resampling the tilted volume to identity orientation using SimpleITK
+3. Writing the corrected slices as a new DICOM series with updated geometry tags
 
-2. **Detects tilt** by examining the `ImageOrientationPatient` tag. If the slice normal
-   deviates from the (0, 0, ±1) axis by more than 0.05°, the series is considered tilted.
-
-3. **Resamples** the volume using **SimpleITK** with B-Spline interpolation onto a regular
-   axial grid (identity direction cosines), preserving:
-   - Original in-plane pixel spacing
-   - Original slice spacing (from `SliceThickness` or measured from slice positions)
-   - The full physical bounding box (no anatomy is cropped)
-
-4. **Exports** each output slice as a separate DICOM file with:
-   - All non-geometry tags copied from the nearest reference slice
-   - Corrected geometry tags: `ImageOrientationPatient`, `ImagePositionPatient`,
-     `SliceLocation`, `SliceThickness`, `PixelSpacing`, `Rows`, `Columns`
-   - New `SOPInstanceUID` per slice
-   - Correct `InstanceNumber`
-   - Original `RescaleSlope` / `RescaleIntercept` preserved
-   - Explicit VR Little Endian transfer syntax
-
----
-
-## Requirements
-
-| Requirement | Version |
-|---|---|
-| .NET Framework | 4.8 |
-| Visual Studio | 2019 or 2022 (x64) |
-| fo-dicom | 5.1.2 |
-| SimpleITK | 2.3.0 |
-
-> **Important:** The project must be built for **x64**. SimpleITK does not support x86.
-
----
-
-## Building
-
-```
-git clone / unzip this project
-cd DicomTiltCorrector
-dotnet restore
-dotnet build -c Release
-```
-
-Or open `DicomTiltCorrector.sln` in Visual Studio, set configuration to **Release / x64**,
-and build.
-
----
+If the series is already in identity orientation, the files are copied as-is without any resampling.
 
 ## Usage
 
 ```
-DicomTiltCorrector.exe <inputFolder> <outputFolder>
+DicomTiltCorrector <inputFolder> <outputFolder>
 ```
-
-### Arguments
 
 | Argument | Description |
 |---|---|
-| `inputFolder` | Folder containing the original tilted DICOM slice files (one file per slice) |
+| `inputFolder` | Folder containing the tilted DICOM slice files |
 | `outputFolder` | Folder where corrected DICOM slices will be written |
 
-### Example
-
-```cmd
-DicomTiltCorrector.exe "C:\scans\patient001\CT_tilted" "C:\scans\patient001\CT_corrected"
-```
-
----
-
-## Console Output Example
+**Example**
 
 ```
-=== DICOM Tilt Corrector ===
-Removes gantry tilt and resamples to standard HFS/FFS orientation.
-
-[Loader] Found 512 files in C:\scans\patient001\CT_tilted
-[Loader] Loaded 512 valid DICOM slices.
-[Loader] Slice normal  : (0.0523, 0.0000, 0.9986)
-[Loader] Tilt angle    : 3.001°
-[Loader] Slice positions: -512.340 → 512.660 mm
-[Proc]   Slice spacing  : 2.5000 mm
-[Proc]   Patient entry  : Head-First
-[Proc]   Tilt           : 3.001°
-[ITK] Reading DICOM series …
-[ITK] Series UID: 1.2.840.10008.5.1.4.1.1.2
-[ITK] Original size    : 512 x 512 x 512
-[ITK] Original spacing : 0.9766 x 0.9766 x 2.5000 mm
-[ITK] Original origin  : (-250.000, -250.000, -512.340)
-[ITK] Measured tilt    : 3.0012°
-[ITK] Output spacing   : 0.9766 x 0.9766 x 2.5000 mm
-[ITK] Output size      : 512 x 512 x 524
-[ITK] Output origin    : (-250.000, -263.726, -514.993)
-[ITK] Resampling (B-Spline interpolation) …
-[ITK] Resampling complete.
-[Writer] Writing 524 slices  (512 x 512 px,  Δz=2.5000 mm) …
-  Written 20/524 slices …
-  ...
-  Written 524/524 slices …
-[Writer] All 524 slices written to: C:\scans\patient001\CT_corrected
-
-[DONE] Processing complete.
+DicomTiltCorrector C:\scans\tilted C:\scans\corrected
 ```
 
----
+The output folder will be created if it does not exist. It must be empty before running.
 
-## How Tilt Detection Works
+## Requirements
 
-The `ImageOrientationPatient` tag contains six direction cosines:
+- .NET runtime (compatible with the build target)
+- [SimpleITK](https://simpleitk.org/) .NET bindings (`itk.simple`)
+- [fo-dicom](https://github.com/fo-dicom/fo-dicom) (`FellowOakDicom`)
 
-```
-[Xx, Xy, Xz,  Yx, Yy, Yz]
- ←── row dir ──→  ←─ col dir ─→
-```
+## Input Requirements
 
-The slice normal is **row × col**. For a pure axial series this normal is (0, 0, ±1).
-Any deviation from this indicates gantry tilt. The tilt angle is:
+The input folder must contain a single DICOM CT series satisfying all of the following:
 
-```
-tilt = arccos(|normal · (0,0,1)|)
-```
+- All files share the same `SeriesInstanceUID`
+- All slices have the same `ImageOrientationPatient` (tolerance: 0.01 per element sum)
+- Slice spacing is uniform throughout the series (tolerance: 0.01 mm)
+- Every slice has `PixelData`, `ImagePositionPatient`, and `ImageOrientationPatient` tags
 
----
+If any condition is not met the tool exits immediately with a diagnostic error message identifying the offending file and values.
 
-## DICOM Tags Updated Per Output Slice
+## Output
 
-| Tag | Action |
+Each output file corresponds to one Z-plane of the resampled volume. Corrected files have:
+
+- `ImageOrientationPatient` = `1\0\0\0\1\0` (standard HFS axial)
+- `ImagePositionPatient` recalculated for the resampled grid
+- `SliceThickness` and `SpacingBetweenSlices` set to the output Z voxel spacing
+- `PatientPosition` updated to match the corrected orientation (see below)
+- A new `SeriesInstanceUID` and `SeriesNumber` (original number + 1000)
+- `SeriesDescription` with `-Rsmpld` appended
+- All other non-geometry tags copied from the nearest matching source slice
+
+**PatientPosition correction**
+
+| Original | Corrected | Reason |
+|---|---|---|
+| HFS | HFS | Already head-first supine |
+| FFS | HFS | Identity IOP implies head-up in LPS |
+| HFP | HFP | Prone orientation preserved |
+| FFP | HFP | Identity IOP implies head-up in LPS |
+
+## Resampling Details
+
+**Slice ordering.** Slices are sorted by projecting each slice's `ImagePositionPatient` onto the slice normal derived from `ImageOrientationPatient`. Raw IPP-Z ordering is not used because it is incorrect for tilted acquisitions.
+
+**Output spacing.** Z voxel spacing is taken from the `SliceThickness` tag of the first slice. If that tag is absent the median IPP gap is used as a fallback. X and Y spacing are preserved from the source.
+
+**Bounding box.** The output grid covers the full axis-aligned bounding box (AABB) of the tilted source volume, computed by enumerating all 8 corners. This ensures no anatomy is clipped when tilt rotates corner voxels outside the original X/Y footprint.
+
+**Interpolation.** Linear interpolation is used. The background fill value for regions outside the original FOV is set to the corner voxel of the source volume, typically air (~−1024 HU).
+
+**HU calibration.** The original `RescaleSlope` and `RescaleIntercept` are preserved. Because SimpleITK applies the rescale transform on read, the tool inverts it before casting back to integer, ensuring stored pixel values round-trip correctly.
+
+## Architecture
+
+| File | Responsibility |
 |---|---|
-| `(0020,0037)` ImageOrientationPatient | Set to `1\0\0\0\1\0` (standard axial) |
-| `(0020,0032)` ImagePositionPatient | Computed from output grid origin + z×Δz |
-| `(0020,1041)` SliceLocation | Set to IPP[z] |
-| `(0050,0112)` SliceThickness | Set to output Δz |
-| `(0028,0030)` PixelSpacing | Set to output in-plane spacing |
-| `(0028,0010)` Rows | Set to output grid height |
-| `(0028,0011)` Columns | Set to output grid width |
-| `(0008,0018)` SOPInstanceUID | New UID generated per slice |
-| `(0020,0013)` InstanceNumber | 1-based sequential |
-| All other tags | Copied from nearest original reference slice |
+| `Program.cs` | Entry point; argument parsing |
+| `DicomSeriesProcessor.cs` | Top-level pipeline: load → resample → write |
+| `DicomSeriesLoader.cs` | Reads DICOM files, computes slice positions, sorts |
+| `DicomLoadValidators.cs` | Enforces single series, uniform IOP, uniform spacing |
+| `SimpleItkResampler.cs` | Drives `ImageSeriesReader`, computes AABB, runs `ResampleImageFilter` |
+| `VolumeGeometry.cs` | Stateless geometry: AABB from 8-corner enumeration |
+| `SliceSpacingCalculator.cs` | Selects output Z spacing from `SliceThickness` or IPP fallback |
+| `DicomSeriesWriter.cs` | Extracts 2-D planes, builds DICOM datasets, writes files |
+| `DicomTagCopier.cs` | Copies non-geometry tags from reference slices to output |
+| `DicomWriterHelpers.cs` | Pixel buffer extraction, nearest-slice lookup, direction check |
+| `OrientationHelper.cs` | IOP parsing, slice normal, dot product |
 
----
+## Important Notes
 
-## Notes
+**Do not substitute ITK's series discovery.** The tool passes the file list from `DicomSeriesLoader` directly to `ImageSeriesReader`. Using `GetGDCMSeriesFileNames` risks loading a different subset or ordering when multiple series share a folder, producing an incorrect origin and spacing.
 
-- **Output slice count** may differ slightly from input because the resampled bounding
-  box must encompass the full tilted volume without cropping any corners.
-- **Pixel values** are written as 16-bit (signed or unsigned matching the source).
-  `RescaleSlope` / `RescaleIntercept` are preserved so HU values remain correct.
-- **Private tags** are copied where possible; failures are logged as warnings and skipped.
-- If no tilt is detected (< 0.05°), files are copied without resampling.
+**One series per folder.** Separate multi-series folders before running. The tool rejects folders containing more than one `SeriesInstanceUID`.
 
----
-
-## Project Structure
-
-```
-DicomTiltCorrector/
-├── DicomTiltCorrector.sln
-└── DicomTiltCorrector/
-    ├── DicomTiltCorrector.csproj
-    ├── Program.cs                  Entry point, argument parsing
-    ├── DicomSeriesProcessor.cs     Orchestration pipeline
-    ├── DicomSeriesLoader.cs        DICOM file loading & slice sorting
-    ├── OrientationHelper.cs        IOP / direction cosine mathematics
-    ├── SimpleItkResampler.cs       SimpleITK volume resampling
-    ├── DicomSeriesWriter.cs        DICOM slice export
-    └── DicomTagCopier.cs           Tag copy & geometry patch logic
-```
+**Non-uniform spacing is rejected.** Series with gaps, duplicate slices, or mixed acquisitions will produce an error. The uniformity tolerance is 0.01 mm.
