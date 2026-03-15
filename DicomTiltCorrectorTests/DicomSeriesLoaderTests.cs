@@ -29,6 +29,7 @@ namespace DicomTiltCorrector.Tests
             ds.AddOrUpdate(DicomTag.SOPInstanceUID, sopInstanceUid);
             ds.AddOrUpdate(DicomTag.StudyInstanceUID, DicomUID.Generate());
             ds.AddOrUpdate(DicomTag.SeriesInstanceUID, seriesUid ?? SharedSeriesUID); // ← shared
+            ds.AddOrUpdate(DicomTag.PatientPosition, "HFS");
             ds.AddOrUpdate(DicomTag.ImagePositionPatient, ipp);
             ds.AddOrUpdate(DicomTag.ImageOrientationPatient, iop);
             ds.AddOrUpdate(DicomTag.Rows, (ushort)2);

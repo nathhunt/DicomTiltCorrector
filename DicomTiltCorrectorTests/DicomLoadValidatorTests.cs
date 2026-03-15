@@ -301,4 +301,103 @@ namespace DicomTiltCorrector.Tests
             StringAssert.Contains("5.0000", ex!.Message);
         }
     }
+
+    // ─────────────────────────────────────────────────────────────
+    // AssertPatientPosition
+    // ─────────────────────────────────────────────────────────────
+
+    [TestFixture]
+    public class AssertPatientPositionTests
+    {
+        private static SliceInfo S(string f, double p, string? patientPosition)
+        {
+            var s = DicomLoadValidatorsTestHelpers.MakeSlice(f, p, DicomLoadValidatorsTestHelpers.SeriesUid1, DicomLoadValidatorsTestHelpers.AxialIop);
+            if (patientPosition != null)
+                s.DicomFile.Dataset.AddOrUpdate(DicomTag.PatientPosition, patientPosition);
+            return s;
+        }
+
+        [Test]
+        public void AllHFS_DoesNotThrow()
+        {
+            var slices = new List<SliceInfo>
+        {
+            S("s1.dcm", 0.0,  "HFS"),
+            S("s2.dcm", 5.0,  "HFS"),
+            S("s3.dcm", 10.0, "HFS"),
+        };
+            Assert.DoesNotThrow(() => DicomLoadValidators.AssertPatientPosition(slices));
+        }
+
+        [Test]
+        public void AllFFS_DoesNotThrow()
+        {
+            var slices = new List<SliceInfo>
+        {
+            S("s1.dcm", 0.0,  "FFS"),
+            S("s2.dcm", 5.0,  "FFS"),
+            S("s3.dcm", 10.0, "FFS"),
+        };
+            Assert.DoesNotThrow(() => DicomLoadValidators.AssertPatientPosition(slices));
+        }
+
+        [Test]
+        public void SingleSlice_HFS_DoesNotThrow()
+        {
+            var slices = new List<SliceInfo> { S("s1.dcm", 0.0, "HFS") };
+            Assert.DoesNotThrow(() => DicomLoadValidators.AssertPatientPosition(slices));
+        }
+
+        [Test]
+        public void SingleSlice_FFS_DoesNotThrow()
+        {
+            var slices = new List<SliceInfo> { S("s1.dcm", 0.0, "FFS") };
+            Assert.DoesNotThrow(() => DicomLoadValidators.AssertPatientPosition(slices));
+        }
+
+        [Test]
+        public void MixedHFS_and_FFS_ThrowsInvalidOperationException()
+        {
+            var slices = new List<SliceInfo>
+        {
+            S("s1.dcm", 0.0, "HFS"),
+            S("s2.dcm", 5.0, "FFS"),
+        };
+            var ex = Assert.Throws<InvalidOperationException>(() => DicomLoadValidators.AssertPatientPosition(slices));
+            StringAssert.Contains("Multiple PatientPosition", ex!.Message);
+            StringAssert.Contains("HFS", ex.Message);
+            StringAssert.Contains("FFS", ex.Message);
+        }
+
+        [Test]
+        [TestCase("HFP")]
+        [TestCase("FFP")]
+        [TestCase("HFDR")]
+        [TestCase("UNKNOWN")]
+        public void UnsupportedPosition_ThrowsInvalidOperationException(string position)
+        {
+            var slices = new List<SliceInfo>
+        {
+            S("s1.dcm", 0.0, position),
+            S("s2.dcm", 5.0, position),
+        };
+            var ex = Assert.Throws<InvalidOperationException>(() => DicomLoadValidators.AssertPatientPosition(slices));
+            StringAssert.Contains("Unsupported PatientPosition", ex!.Message);
+            StringAssert.Contains(position, ex.Message);
+        }
+
+        [Test]
+        public void MissingPatientPositionTag_ThrowsInvalidOperationException()
+        {
+            var slices = new List<SliceInfo>
+                {
+                    S("s1.dcm", 0.0, null),
+                    S("s2.dcm", 5.0, null),
+                };
+            var ex = Assert.Throws<InvalidOperationException>(() => DicomLoadValidators.AssertPatientPosition(slices));
+            StringAssert.Contains("PatientPosition tag is missing", ex!.Message);
+            StringAssert.Contains("s1.dcm", ex.Message);
+            StringAssert.Contains("s2.dcm", ex.Message);
+        }
+    }
 }

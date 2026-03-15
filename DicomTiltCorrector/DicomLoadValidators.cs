@@ -3,8 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using static DicomTiltCorrector.DicomSeriesLoader;
 
 namespace DicomTiltCorrector
@@ -91,6 +89,26 @@ namespace DicomTiltCorrector
                         $"  Delta        : {delta:F4} mm\n" +
                         $"The series may contain gaps, duplicate slices, or mixed acquisitions.");
             }
+        }
+
+        public static void AssertPatientPosition(List<SliceInfo> slices)
+        {
+            var missing = slices.Where(s => !s.DicomFile.Dataset.Contains(DicomTag.PatientPosition)).ToList();
+            if (missing.Any())
+                throw new InvalidOperationException(
+                    $"PatientPosition tag is missing from {missing.Count} slice(s):\n" +
+                    string.Join("\n", missing.Select(s => $"  {Path.GetFileName(s.FilePath)}")));
+
+            var positions = slices.Select(s => s.DicomFile.Dataset.GetString(DicomTag.PatientPosition) ?? "").Distinct().ToList();
+            if (positions.Count > 1)
+                throw new InvalidOperationException(
+                    $"Multiple PatientPosition values found in series: {string.Join(", ", positions)}. " +
+                    $"All slices must share the same PatientPosition.");
+
+            if (!(positions.Contains("HFS") || positions.Contains("FFS")))
+                throw new InvalidOperationException(
+                    $"Unsupported PatientPosition value found in series: {string.Join(", ", positions.Where(p => p != "HFS" && p != "FFS"))}. " +
+                    $"Only HFS and FFS are supported.");
         }
     }
 }

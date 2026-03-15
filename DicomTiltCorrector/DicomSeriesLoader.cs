@@ -95,6 +95,7 @@ namespace DicomTiltCorrector
 
             // ── Validate: exactly one SeriesInstanceUID ────────────────────────
             DicomLoadValidators.AssertSingleSeries(candidates);
+            DicomLoadValidators.AssertPatientPosition(candidates);
 
             // ── Validate: all slices share the same IOP ───────────────────────
             var (refRow, refCol) = DicomLoadValidators.AssertUniformIop(candidates);
