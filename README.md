@@ -1,7 +1,3 @@
-I'm hitting a container rate limit — I'll write the README as a markdown file directly in the meantime and present it to you.I'm still hitting the rate limit on the container. Here's the full README — you can copy it directly:
-
----
-
 # DICOM Tilt Corrector
 
 A command-line tool that removes CT gantry tilt from DICOM series by resampling the volume into standard HFS axial orientation with identity direction cosines (`ImageOrientationPatient = 1\0\0\0\1\0`).
