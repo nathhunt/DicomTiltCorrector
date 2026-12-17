@@ -1,0 +1,60 @@
+{
+    // Press F5 and pick a configuration. "coreclr" is the .NET debugger of the C# extension.
+    // The app runs on Windows only; SimpleITK's native library in lib/ is for Windows x64.
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "App",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "build",
+            "program": "${workspaceFolder}/src/DicomTiltCorrector.App/bin/Debug/net10.0-windows10.0.19041.0/DicomTiltCorrector.exe",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "console": "internalConsole",
+            "stopAtEntry": false
+        },
+        {
+            "name": "App (open a folder)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "build",
+            "program": "${workspaceFolder}/src/DicomTiltCorrector.App/bin/Debug/net10.0-windows10.0.19041.0/DicomTiltCorrector.exe",
+            "args": ["${input:inputFolder}"],
+            "cwd": "${workspaceFolder}",
+            "console": "internalConsole",
+            "stopAtEntry": false
+        },
+        {
+            "name": "CLI (list only)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "build cli",
+            "program": "${workspaceFolder}/src/DicomTiltCorrector.Cli/bin/Debug/net10.0/DicomTiltCorrectorCli.dll",
+            "args": ["${input:inputFolder}", "--list", "--subfolders"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "stopAtEntry": false
+        },
+        {
+            "name": "CLI (correct)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "build cli",
+            "program": "${workspaceFolder}/src/DicomTiltCorrector.Cli/bin/Debug/net10.0/DicomTiltCorrectorCli.dll",
+            "args": ["${input:inputFolder}", "${input:outputFolder}", "--verbose"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "stopAtEntry": false
+        },
+        {
+            "name": "Attach to process",
+            "type": "coreclr",
+            "request": "attach"
+        }
+    ],
+    "inputs": [
+        { "id": "inputFolder", "type": "promptString", "description": "Folder with the CT series" },
+        { "id": "outputFolder", "type": "promptString", "description": "Output folder (a folder for each corrected series)" }
+    ]
+}

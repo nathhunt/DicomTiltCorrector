@@ -135,6 +135,8 @@ To publish the app and the command-line tool into one self-contained folder, `De
 
 or use Visual Studio's Publish > Deploy on DicomTiltCorrector.App. Copy the whole folder.
 
+**VS Code:** open the repository folder. It needs the .NET 10 SDK and the C# extension (`ms-dotnettools.csharp`), which VS Code offers to install. Ctrl+Shift+B builds the solution. Terminal > Run Task has build, release build, CLI-only build, clean, rebuild, test, publish, publish to folder, run the CLI (list, correct) and open Deploy folder. F5 runs the app, the app with a folder, or the CLI (list only, correct) under the debugger.
+
 SimpleITK 2.5.3's C# bindings for Windows x64 are in `lib/`. The native DLL is about 97 MB. Tests that resample are skipped when the native library can't be loaded. To fail them instead, as CI does, set `DICOMTILTCORRECTOR_REQUIRE_SIMPLEITK=1`.
 
 | Folder | What |

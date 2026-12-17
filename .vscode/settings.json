@@ -1,0 +1,8 @@
+{
+    // Load this solution so IntelliSense and C# Dev Kit's Solution Explorer see every project.
+    "dotnet.defaultSolution": "DicomTiltCorrector.sln",
+    "files.exclude": {
+        "**/bin": true,
+        "**/obj": true
+    }
+}
