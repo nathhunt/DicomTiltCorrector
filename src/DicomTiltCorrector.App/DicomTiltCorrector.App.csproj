@@ -17,6 +17,8 @@
     <!-- The WPF code follows Trajectory Log Tools' style (written without nullable annotations). -->
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
+    <!-- Only English UI resources in the published folder. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
@@ -27,4 +29,12 @@
   <ItemGroup>
     <Resource Include="app.ico" />
   </ItemGroup>
+
+  <!-- After publishing the app, the command-line tool goes into the same folder (same runtime, so the
+       shared files are identical). The settings file is not published, so redeploying keeps it. -->
+  <Target Name="PublishCli" AfterTargets="Publish" Condition=" '$(RuntimeIdentifier)' != '' ">
+    <MSBuild Projects="..\DicomTiltCorrector.Cli\DicomTiltCorrector.Cli.csproj" Targets="Restore;Publish" RemoveProperties="PublishProfile"
+             Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=$(SelfContained);PublishDir=$(PublishDir);_DummyToForceRestore=$(MSBuildProjectFullPath)" />
+    <Message Importance="high" Text="Deploy folder: $([System.IO.Path]::GetFullPath($(PublishDir)))" />
+  </Target>
 </Project>

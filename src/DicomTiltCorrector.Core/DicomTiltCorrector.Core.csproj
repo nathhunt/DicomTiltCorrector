@@ -18,6 +18,7 @@
     <!-- Copied beside every app and test that uses Core. -->
     <None Include="$(SimpleItkDir)SimpleITKCSharpNative.dll" Link="SimpleITKCSharpNative.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </None>
   </ItemGroup>
   <ItemGroup>
