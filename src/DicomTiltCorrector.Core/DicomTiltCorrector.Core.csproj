@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The tilt correction itself (load, validate, resample, build the corrected datasets) and the
+       file layer the GUI and the command-line tool share: scanning a folder for series, writing a
+       corrected series, the settings file and the log. No UI. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>DicomTiltCorrector.Core</RootNamespace>
+    <AssemblyName>DicomTiltCorrector.Core</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="fo-dicom" Version="5.2.6" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="SimpleITKCSharpManaged">
+      <HintPath>$(SimpleItkDir)SimpleITKCSharpManaged.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <!-- Copied beside every app and test that uses Core. -->
+    <None Include="$(SimpleItkDir)SimpleITKCSharpNative.dll" Link="SimpleITKCSharpNative.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="DicomTiltCorrector.Tests" />
+  </ItemGroup>
+</Project>

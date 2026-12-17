@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>DicomTiltCorrector.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <!-- 7.x: Apache-2.0 licensed (8.x needs a commercial licence). -->
+    <PackageReference Include="FluentAssertions" Version="7.2.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="FluentAssertions" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The tests check whether SimpleITK's native library loads (see Support/SimpleItkFactAttribute.cs). -->
+    <Reference Include="SimpleITKCSharpManaged">
+      <HintPath>$(SimpleItkDir)SimpleITKCSharpManaged.dll</HintPath>
+    </Reference>
+    <ProjectReference Include="..\..\src\DicomTiltCorrector.Core\DicomTiltCorrector.Core.csproj" />
+  </ItemGroup>
+</Project>
