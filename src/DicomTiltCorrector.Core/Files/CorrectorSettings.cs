@@ -6,6 +6,7 @@
 //     "OutputFolder": "\\\\server\\CT\\Corrected",  where the corrected series go (a folder each)
 //     "IncludeSubfolders": false,
 //     "Overwrite": false,                            replace a series corrected before
+//     "DeleteOriginals": false,                      delete a series' original files once it is corrected
 //     "ShowSkipped": true,                           list the series that won't be corrected, with why
 //     "Targets": { "Hfs": "HFS", "Ffs": "FFS",       the position each position is resampled into:
 //                  "Hfp": "HFP", "Ffp": "FFP" },      supine → HFS or FFS, prone → HFP or FFP
@@ -29,6 +30,8 @@ public sealed class CorrectorSettings
     public string OutputFolder { get; set; } = "";
     public bool IncludeSubfolders { get; set; }
     public bool Overwrite { get; set; }
+    /// <summary>Delete a series' original files once its corrected series is written (default: keep them).</summary>
+    public bool DeleteOriginals { get; set; }
     public bool ShowSkipped { get; set; } = true;
     public OrientationTargets Targets { get; set; } = new();
 

@@ -45,7 +45,7 @@ public static class TiltCorrector
         CancellationToken ct = default,
         PatientOrientation? overrideTarget = null)
     {
-        progress.Report($"Loading {slices.Count} slices…");
+        DicomTiltCorrector.Core.Logging.AppLog.Debug($"Loading {slices.Count} slices");
 
         // ── 1. Load, sort and validate ────────────────────────────────────
         var sortedSlices = DicomSeriesLoader.Load(slices);
@@ -54,7 +54,7 @@ public static class TiltCorrector
 
         var (row, col) = OrientationHelper.ParseIOP(sortedSlices[0].Dataset.GetString(DicomTag.ImageOrientationPatient));
         double tilt = OrientationHelper.TiltDegrees(row, col);
-        progress.Report($"Patient position: {source} ({PatientOrientations.Describe(source)}); tilt {tilt:F2}°");
+        progress.Report($"Scanned {source} ({PatientOrientations.Describe(source)}), tilt {tilt:F2}°");
 
         // ── 2. Nothing to correct? ────────────────────────────────────────
         if (OrientationHelper.IsAxisAligned(row, col))
@@ -66,14 +66,13 @@ public static class TiltCorrector
         // ── 3. Target position ────────────────────────────────────────────
         var target = overrideTarget ?? targets.For(source);
         PatientOrientations.AssertAllowed(source, target);
-        progress.Report($"PatientPosition: {source} -> {target}");
+        progress.Report(target == source ? $"Resampling into {target} (same position)" : $"Resampling into {target} ({PatientOrientations.Describe(target)})");
 
         // ── 4. Output slice spacing ───────────────────────────────────────
         double spacing = SliceSpacingCalculator.Compute(sortedSlices, progress);
         ct.ThrowIfCancellationRequested();
 
         // ── 5. Resample ───────────────────────────────────────────────────
-        progress.Report("Resampling to axial orientation…");
         Image corrected;
         try
         {
@@ -88,7 +87,7 @@ public static class TiltCorrector
         // ── 6. Build output datasets ──────────────────────────────────────
         try
         {
-            progress.Report("Building output datasets…");
+            DicomTiltCorrector.Core.Logging.AppLog.Debug("Building output datasets");
             var writer = new DicomSeriesWriter(progress, sortedSlices, target);
             var datasets = writer.BuildDatasets(corrected, ct);
             return new CorrectionResult

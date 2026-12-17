@@ -82,7 +82,8 @@ namespace DicomTiltCorrector.App
         static string IopText(PatientOrientation p) { return string.Join("\\", PatientOrientations.OutputIop(p)); }
 
         /// <summary>Can be ticked: it can be corrected (a series corrected before only when Replace is on).</summary>
-        public bool CanCorrect { get; }
+        /// <summary>Changes after a run: a corrected series can be done again only with Replace on, and never once its originals are deleted.</summary>
+        [ObservableProperty] private bool _canCorrect;
 
         [ObservableProperty] private bool _include;
         [ObservableProperty] private string _status;
@@ -117,10 +118,10 @@ namespace DicomTiltCorrector.App
         public SeriesRow(SeriesEntry entry, OrientationTargets targets, bool overwrite)
         {
             Entry = entry;
-            CanCorrect = entry.State == SeriesState.ToCorrect || (entry.State == SeriesState.OutputExists && overwrite);
-            TargetChoices = CanCorrect && entry.Position.HasValue ? TargetChoice.For(entry.Position.Value) : Array.Empty<TargetChoice>();
-            if (CanCorrect && entry.Position.HasValue) _target = targets.For(entry.Position.Value);
-            _include = CanCorrect;
+            _canCorrect = entry.State == SeriesState.ToCorrect || (entry.State == SeriesState.OutputExists && overwrite);
+            TargetChoices = _canCorrect && entry.Position.HasValue ? TargetChoice.For(entry.Position.Value) : Array.Empty<TargetChoice>();
+            if (_canCorrect && entry.Position.HasValue) _target = targets.For(entry.Position.Value);
+            _include = _canCorrect;
             switch (entry.State)
             {
                 case SeriesState.ToCorrect:
@@ -150,6 +151,8 @@ namespace DicomTiltCorrector.App
             try { Target = targets.For(Entry.Position.Value); }
             finally { _settingTarget = false; }
         }
+
+        partial void OnCanCorrectChanged(bool value) { if (!value) Include = false; }
 
         partial void OnTargetChanged(PatientOrientation? oldValue, PatientOrientation? newValue)
         {

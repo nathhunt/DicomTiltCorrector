@@ -74,6 +74,7 @@ internal sealed class CliRunner(TextWriter output, TextWriter error)
 
         output.WriteLine($"Input  : {o.InputFolder}{(o.IncludeSubfolders ? " (and subfolders)" : "")}");
         if (!o.ListOnly) output.WriteLine($"Output : {o.OutputFolder}{(o.Overwrite ? " (overwrite)" : "")}");
+        if (!o.ListOnly) output.WriteLine($"Originals: {(o.DeleteOriginals ? "DELETED once each series is corrected" : "kept")}");
         output.WriteLine("Positions: " + string.Join(", ", PatientOrientations.All.Select(p => $"{p} → {o.Targets.For(p)}")));
         output.WriteLine();
 
@@ -104,16 +105,21 @@ internal sealed class CliRunner(TextWriter output, TextWriter error)
             return 0;
         }
 
-        int done = 0, failed = 0;
+        int done = 0, failed = 0, index = 0;
         var progress = new ConsoleProgress(output, o.Verbose);
         foreach (var s in todo)
         {
             if (ct.IsCancellationRequested) break;
-            output.WriteLine($"[{done + failed + 1}/{todo.Count}] {Title(s)}");
+            output.WriteLine($"[{++index}/{todo.Count}] {Title(s)}");
             try
             {
-                var r = SeriesCorrector.CorrectToFolder(s, o.OutputFolder, o.Targets, o.Overwrite, progress, ct);
+                var r = SeriesCorrector.CorrectToFolder(s, o.OutputFolder, o.Targets, o.Overwrite, progress, ct, deleteOriginals: o.DeleteOriginals);
+                if (r.Correction.SkippedNoTilt) { output.WriteLine("  Skipped: no tilt"); continue; }
                 output.WriteLine($"  Corrected: {r.Correction.Source} → {r.Correction.Target}, {r.FilesWritten} slices → {r.OutputFolder}");
+                if (o.DeleteOriginals)
+                    output.WriteLine(r.OriginalsNotDeleted.Count == 0
+                        ? $"  Originals deleted ({r.OriginalsDeleted} files)"
+                        : $"  [WARN] {r.OriginalsNotDeleted.Count} original files could not be deleted (see the log); {r.OriginalsDeleted} deleted");
                 done++;
             }
             catch (OperationCanceledException) { break; }

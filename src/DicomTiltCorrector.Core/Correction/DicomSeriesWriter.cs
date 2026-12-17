@@ -63,8 +63,7 @@ public class DicomSeriesWriter
         bool flipX = PatientOrientations.FlipX(_target), flipY = PatientOrientations.FlipY(_target);
         double[] iop = PatientOrientations.OutputIop(_target);
 
-        _progress.Report($"[Writer] {nz} slices  |  {nx}x{ny} px  |  dz = {Sz:F4} mm");
-        _progress.Report($"[Writer] Output position {_target} ({PatientOrientations.Describe(_target)}), " +
+        DicomTiltCorrector.Core.Logging.AppLog.Debug($"[Writer] {nz} slices  |  {nx}x{ny} px  |  dz = {Sz:F4} mm; position {_target}, " +
                          $"ImageOrientationPatient {string.Join("\\", iop.Select(v => v.ToString("0", System.Globalization.CultureInfo.InvariantCulture)))}");
 
         var ref0 = _referenceSlices[0].Dataset;
@@ -79,7 +78,7 @@ public class DicomSeriesWriter
         double rescaleSlope = ref0.GetSingleValueOrDefault(DicomTag.RescaleSlope, 1.0);
         if (rescaleSlope == 0) rescaleSlope = 1.0;
         double rescaleIntercept = ref0.GetSingleValueOrDefault(DicomTag.RescaleIntercept, 0.0);
-        _progress.Report($"[Writer] RescaleSlope={rescaleSlope}, RescaleIntercept={rescaleIntercept}, " +
+        DicomTiltCorrector.Core.Logging.AppLog.Debug($"[Writer] RescaleSlope={rescaleSlope}, RescaleIntercept={rescaleIntercept}, " +
                          $"{(isSigned ? "signed" : "unsigned")} {bitsStore}-bit");
 
         double outZmin = origin[2];
@@ -91,7 +90,7 @@ public class DicomSeriesWriter
         NewSeriesInstanceUid = newSeriesUID;
         int originalSeriesNumber = ref0.GetSingleValueOrDefault(DicomTag.SeriesNumber, 0);
         string newSeriesNumber = (originalSeriesNumber + 1000).ToString();
-        _progress.Report($"[Writer] New SeriesInstanceUID: {newSeriesUID}");
+        DicomTiltCorrector.Core.Logging.AppLog.Debug($"[Writer] New SeriesInstanceUID: {newSeriesUID}");
 
         int planePixels = nx * ny;
         var plane = new float[planePixels];
@@ -161,10 +160,9 @@ public class DicomSeriesWriter
             results.Add(outDs);
 
             if ((z + 1) % 25 == 0 || z == nz - 1)
-                _progress.Report($"  [{z + 1}/{nz}]  IPP-Z = {ippZ:F3} mm");
+                DicomTiltCorrector.Core.Logging.AppLog.Debug($"[Writer] [{z + 1}/{nz}]  IPP-Z = {ippZ:F3} mm");
         }
 
-        _progress.Report($"[Writer] Done. {nz} datasets built.");
         return results;
     }
 }

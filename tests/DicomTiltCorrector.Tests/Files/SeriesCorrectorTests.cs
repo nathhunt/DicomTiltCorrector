@@ -81,7 +81,7 @@ public class SeriesCorrectorTests
         TempFolder.WriteSeries(t.Sub("in"), Series() with { Slices = 40 });
         var entry = SeriesScanner.Scan(t.Sub("in"), false).Series.Single();
         using var cts = new CancellationTokenSource();
-        var progress = new SyncProgress(m => { if (m.StartsWith("  Written")) cts.Cancel(); });
+        var progress = new SyncProgress(m => { if (m.StartsWith("Writing")) cts.Cancel(); });
 
         Action act = () => SeriesCorrector.CorrectToFolder(entry, t.Sub("out"), new OrientationTargets(), false, progress, cts.Token);
 
@@ -101,6 +101,99 @@ public class SeriesCorrectorTests
         result.Correction.SkippedNoTilt.Should().BeTrue();
         result.OutputFolder.Should().BeNull();
         Directory.Exists(t.Sub("out")).Should().BeFalse();
+    }
+
+    // ── Originals: kept by default, deleted only once the corrected series is complete ──
+
+    [SimpleItkFact]
+    public void CorrectToFolder_KeepsTheOriginalsByDefault()
+    {
+        using var t = new TempFolder();
+        TempFolder.WriteSeries(t.Sub("in"), Series() with { Slices = 30 });
+        var entry = SeriesScanner.Scan(t.Sub("in"), false).Series.Single();
+
+        var result = SeriesCorrector.CorrectToFolder(entry, t.Sub("out"), new OrientationTargets(), false, Quiet);
+
+        result.OriginalsDeleted.Should().Be(0);
+        entry.Files.Should().OnlyContain(f => File.Exists(f));
+    }
+
+    [SimpleItkFact]
+    public void CorrectToFolder_DeleteOriginals_DeletesOnlyThatSeriesFiles()
+    {
+        using var t = new TempFolder();
+        TempFolder.WriteSeries(t.Sub("in"), Series() with { Slices = 30 });
+        string other = Path.Combine(t.Sub("in"), "notes.txt");
+        File.WriteAllText(other, "not part of the series");
+        var entry = SeriesScanner.Scan(t.Sub("in"), false).Series.Single();
+        File.SetAttributes(entry.Files[0], FileAttributes.ReadOnly);
+
+        var result = SeriesCorrector.CorrectToFolder(entry, t.Sub("out"), new OrientationTargets(), false, Quiet, deleteOriginals: true);
+
+        result.OriginalsDeleted.Should().Be(entry.Files.Count);
+        result.OriginalsNotDeleted.Should().BeEmpty();
+        entry.Files.Should().OnlyContain(f => !File.Exists(f), "every original, read-only included, is deleted");
+        File.Exists(other).Should().BeTrue("files that aren't part of the series are left alone");
+        Directory.GetFiles(result.OutputFolder!, "*.dcm").Should().HaveCount(result.FilesWritten);
+    }
+
+    [SimpleItkFact]
+    public void CorrectToFolder_DeleteOriginals_KeptWhenTheCorrectionFails()
+    {
+        using var t = new TempFolder();
+        TempFolder.WriteSeries(t.Sub("in"), Series() with { Slices = 30 });
+        var entry = SeriesScanner.Scan(t.Sub("in"), false).Series.Single();
+        string existing = OutputNaming.FolderFor(entry, t.Sub("out"));
+        Directory.CreateDirectory(existing);
+        File.WriteAllText(Path.Combine(existing, "CT0001.dcm"), "corrected before");
+
+        Action act = () => SeriesCorrector.CorrectToFolder(entry, t.Sub("out"), new OrientationTargets(), false, Quiet, deleteOriginals: true);
+
+        act.Should().Throw<OutputExistsException>();
+        entry.Files.Should().OnlyContain(f => File.Exists(f));
+    }
+
+    [SimpleItkFact]
+    public void CorrectToFolder_DeleteOriginals_KeptWhenCancelled()
+    {
+        using var t = new TempFolder();
+        TempFolder.WriteSeries(t.Sub("in"), Series() with { Slices = 30 });
+        var entry = SeriesScanner.Scan(t.Sub("in"), false).Series.Single();
+        using var cts = new CancellationTokenSource();
+        var progress = new SyncProgress(m => { if (m.StartsWith("Writing")) cts.Cancel(); });
+
+        Action act = () => SeriesCorrector.CorrectToFolder(entry, t.Sub("out"), new OrientationTargets(), false, progress, cts.Token, deleteOriginals: true);
+
+        act.Should().Throw<OperationCanceledException>();
+        entry.Files.Should().OnlyContain(f => File.Exists(f));
+    }
+
+    [SimpleItkFact]
+    public void CorrectToFolder_DeleteOriginals_UntiltedSeriesKept()
+    {
+        using var t = new TempFolder();
+        TempFolder.WriteSeries(t.Sub("in"), Series() with { TiltDegrees = 0, Slices = 10 });
+        var entry = SeriesScanner.Scan(t.Sub("in"), false).Series.Single();
+
+        SeriesCorrector.CorrectToFolder(entry, t.Sub("out"), new OrientationTargets(), false, Quiet, deleteOriginals: true);
+
+        entry.Files.Should().OnlyContain(f => File.Exists(f));
+    }
+
+    [Fact]
+    public void DeleteOriginals_IncompleteOutput_KeepsEveryOriginal()
+    {
+        using var t = new TempFolder();
+        TempFolder.WriteSeries(t.Sub("in"), Series() with { Slices = 5, Pixels = 16 });
+        var entry = SeriesScanner.Scan(t.Sub("in"), false).Series.Single();
+        Directory.CreateDirectory(t.Sub("out"));
+        File.WriteAllText(Path.Combine(t.Sub("out"), "CT0001.dcm"), "x");
+
+        var (deleted, notDeleted) = SeriesCorrector.DeleteOriginals(entry, t.Sub("out"), expectedFiles: 5, Quiet);
+
+        deleted.Should().Be(0);
+        notDeleted.Should().HaveCount(entry.Files.Count);
+        entry.Files.Should().OnlyContain(f => File.Exists(f));
     }
 
     /// <summary>Reports on the calling thread (Progress&lt;T&gt; posts to the thread pool).</summary>

@@ -92,6 +92,23 @@
                             <Button DockPanel.Dock="Right" Content="Browse…" Command="{Binding BrowseInputCommand}" Padding="12,5" Margin="8,0,0,0" />
                             <TextBox Text="{Binding InputFolder, UpdateSourceTrigger=PropertyChanged, Delay=500}" AutomationProperties.Name="Input folder" />
                         </DockPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <TextBlock Text="After correcting" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <ComboBox ItemsSource="{Binding OriginalsChoices}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding DeleteOriginals}"
+                                      MinWidth="190" AutomationProperties.Name="The original files after correcting"
+                                      ToolTip="Delete: each series' original files are deleted once its corrected series is written. Series that fail or are skipped keep theirs.">
+                                <ComboBox.Style>
+                                    <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding DeleteOriginals}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource SystemFillColorCautionBackgroundBrush}" />
+                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ComboBox.Style>
+                            </ComboBox>
+                        </StackPanel>
                         <DockPanel Margin="0,6,0,0">
                             <Button DockPanel.Dock="Right" Content="Back to the default folder" Command="{Binding DefaultInputCommand}" Style="{StaticResource LinkButton}" FontSize="12"
                                     VerticalAlignment="Center" Visibility="{Binding InputIsDefault, Converter={StaticResource InverseBoolToVisibility}}" />
@@ -364,7 +381,7 @@
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
                     <!-- the position it will be resampled into: highlighted when it changes -->
-                    <DataGridTemplateColumn Header="Resample to" Width="190">
+                    <DataGridTemplateColumn Header="Resample to" Width="245">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate DataType="{x:Type local:SeriesRow}">
                                 <Grid>
@@ -380,10 +397,11 @@
                                                 </Style.Triggers>
                                             </Style>
                                         </Border.Style>
-                                        <ComboBox ItemsSource="{Binding TargetChoices}" DisplayMemberPath="Label" SelectedValuePath="Value"
-                                                  SelectedValue="{Binding Target, UpdateSourceTrigger=PropertyChanged}" MinWidth="0" Padding="8,2" VerticalAlignment="Center"
-                                                  IsEnabled="{Binding DataContext.IsBusy, RelativeSource={RelativeSource AncestorType=DataGrid}, Converter={StaticResource Not}}"
-                                                  AutomationProperties.Name="{Binding Series, StringFormat='Resample {0} to'}" />
+                                        <Grid IsEnabled="{Binding DataContext.IsBusy, RelativeSource={RelativeSource AncestorType=DataGrid}, Converter={StaticResource Not}}">
+                                            <ComboBox ItemsSource="{Binding TargetChoices}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                                      SelectedValue="{Binding Target, UpdateSourceTrigger=PropertyChanged}" MinWidth="0" Padding="8,2" VerticalAlignment="Center"
+                                                      IsEnabled="{Binding CanCorrect}" AutomationProperties.Name="{Binding Series, StringFormat='Resample {0} to'}" />
+                                        </Grid>
                                     </Border>
                                     <TextBlock Text="—" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="8,0"
                                                Visibility="{Binding HasTargetChoice, Converter={StaticResource InverseBoolToVisibility}}" />
@@ -414,6 +432,10 @@
                                                 <DataTrigger Binding="{Binding StatusKind}" Value="critical">
                                                     <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}" />
                                                     <Setter Property="FontWeight" Value="SemiBold" />
+                                                </DataTrigger>
+                                                <!-- selected: the row's own (selection) text colour, so it reads on the highlight; last, so it wins -->
+                                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                    <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridCell}}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>

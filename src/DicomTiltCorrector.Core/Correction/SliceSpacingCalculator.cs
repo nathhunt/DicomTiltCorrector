@@ -55,7 +55,7 @@ public static class SliceSpacingCalculator
                 double st = ds.GetSingleValue<double>(DicomTag.SliceThickness);
                 if (st > 0)
                 {
-                    progress.Report($"[Spacing] Using SliceThickness tag: {st:F4} mm");
+                    progress.Report($"Slice spacing {st:F3} mm (Slice Thickness)");
                     return st;
                 }
             }
@@ -66,7 +66,7 @@ public static class SliceSpacingCalculator
         if (slices.Count >= 2)
         {
             double fallback = MedianPositionSpacing(slices);
-            progress.Report($"[Spacing] SliceThickness absent — using median IPP gap: {fallback:F4} mm");
+            progress.Report($"Slice spacing {fallback:F3} mm (no Slice Thickness: median gap between slices)");
             return fallback;
         }
 

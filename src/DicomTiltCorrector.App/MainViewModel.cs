@@ -28,6 +28,13 @@ namespace DicomTiltCorrector.App
         [ObservableProperty] private bool _includeSubfolders;
         [ObservableProperty] private string _outputFolder = "";
         [ObservableProperty] private bool _overwrite;
+        /// <summary>Delete each series' original files once it is corrected (default: keep).</summary>
+        [ObservableProperty] private bool _deleteOriginals;
+        public IReadOnlyList<KeyValuePair<bool, string>> OriginalsChoices { get; } = new[]
+        {
+            new KeyValuePair<bool, string>(false, "Keep the originals"),
+            new KeyValuePair<bool, string>(true, "Delete the originals"),
+        };
         [ObservableProperty] private bool _showSkipped = true;
 
         // ---- the position each patient position is resampled into (this session; defaults in Settings) ----
@@ -121,6 +128,7 @@ namespace DicomTiltCorrector.App
         List<SeriesRow> _batch = new List<SeriesRow>();
         string _batchOutput = "";
         bool _batchOverwrite;
+        bool _batchDeleteOriginals;
         CancellationTokenSource _runCts;
         int _doneCount, _totalCount;
 
@@ -147,7 +155,7 @@ namespace DicomTiltCorrector.App
             "Linear interpolation; slice spacing = Slice Thickness. Each new series: series number + 1000, description + \"-Rsmpld\".";
 
         public int ToCorrect { get { return _all.Count(r => r.Include && r.CanCorrect); } }
-        public int SkippedCount { get { return _all.Count(r => !r.CanCorrect); } }
+        public int SkippedCount { get { return _all.Count(r => !r.CanCorrect && r.Outcome == RowOutcome.None); } }
         public string CorrectText { get { int n = ToCorrect; return n == 1 ? "Correct 1 series" : "Correct " + n + " series"; } }
         public string ShowSkippedText { get { return "Show skipped series (" + SkippedCount + ")"; } }
         public bool InputIsDefault { get { return SamePath(InputFolder, _settings.InputFolder); } }
@@ -180,6 +188,7 @@ namespace DicomTiltCorrector.App
                 OutputFolder = _settings.OutputFolder ?? "";
                 IncludeSubfolders = _settings.IncludeSubfolders;
                 Overwrite = _settings.Overwrite;
+                DeleteOriginals = _settings.DeleteOriginals;
                 ShowSkipped = _settings.ShowSkipped;
                 HfsTarget = _settings.Targets.Hfs;
                 FfsTarget = _settings.Targets.Ffs;
@@ -383,16 +392,24 @@ namespace DicomTiltCorrector.App
             }
 
             var todo = _all.Where(r => r.Include && r.CanCorrect).ToList();
+            if (DeleteOriginals && !Dialogs.Confirm(
+                    "Delete the original files?\n\n" +
+                    "Each series' original files will be deleted from the input folder once its corrected series is written. " +
+                    "Series that fail or are skipped keep their originals. This can't be undone.\n\n" +
+                    "Correct " + todo.Count + " series and delete their originals?"))
+                return;
             ClearResult();
-            FromSummary = (InputFolder ?? "").Trim().Trim('"') + (IncludeSubfolders ? " (with subfolders)" : "");
+            FromSummary = (InputFolder ?? "").Trim().Trim('"') + (IncludeSubfolders ? " (with subfolders)" : "") + (DeleteOriginals ? " · originals deleted" : "");
             ToSummary = output;
             _batch = todo;
             _batchOutput = output;
             _batchOverwrite = Overwrite;
+            _batchDeleteOriginals = DeleteOriginals;
             foreach (SeriesRow r in _all) { r.Outcome = RowOutcome.None; r.OnRetry = false; }
             AppLog.Info("Correct " + todo.Count + " series" +
                         Environment.NewLine + "from " + FromSummary +
                         Environment.NewLine + "to " + output + (_batchOverwrite ? " (replacing series corrected before)" : "") +
+                        (_batchDeleteOriginals ? Environment.NewLine + "The originals of each corrected series are deleted" : "") +
                         Environment.NewLine + "Positions: " + string.Join(", ", PatientOrientations.All.Select(p => p + " -> " + CurrentTargets().For(p))),
                         todo.Select(r => "  " + r.Entry + ": " + r.Source + " -> " + r.Target + (r.TargetChosenHere ? " (chosen for this series)" : "")));
             await RunBatch(todo, retry: false);
@@ -461,7 +478,7 @@ namespace DicomTiltCorrector.App
                 SeriesEntry entry = row.Entry;
                 PatientOrientation? target = row.Target;
                 var targets = CurrentTargets();
-                bool overwrite = _batchOverwrite;
+                bool overwrite = _batchOverwrite, deleteOriginals = _batchDeleteOriginals;
                 var progress = new Progress<string>(m =>
                 {
                     row.AddStep(m);
@@ -470,7 +487,7 @@ namespace DicomTiltCorrector.App
                 });
                 try
                 {
-                    FileCorrectionResult r = await Task.Run(() => SeriesCorrector.CorrectToFolder(entry, _batchOutput, targets, overwrite, progress, cts.Token, target));
+                    FileCorrectionResult r = await Task.Run(() => SeriesCorrector.CorrectToFolder(entry, _batchOutput, targets, overwrite, progress, cts.Token, target, deleteOriginals));
                     if (r.Correction.SkippedNoTilt)
                     {
                         row.Outcome = RowOutcome.Skipped;
@@ -485,6 +502,18 @@ namespace DicomTiltCorrector.App
                         row.OutputFolder = r.OutputFolder;
                         row.Status = "Corrected: " + r.Correction.Source + " → " + r.Correction.Target + ", " + r.FilesWritten + " slices" + (retry ? " (on retry)" : "");
                         row.StatusKind = "ok";
+                        if (deleteOriginals && r.OriginalsNotDeleted.Count == 0)
+                            row.Status += " · originals deleted";
+                        else if (deleteOriginals)
+                        {
+                            row.Status += " · " + r.OriginalsNotDeleted.Count + " originals not deleted";
+                            row.StatusKind = "caution";
+                            row.Detail = r.OriginalsNotDeleted.Count + " original files could not be deleted (" + r.OriginalsDeleted + " were):" + Environment.NewLine +
+                                         string.Join(Environment.NewLine, r.OriginalsNotDeleted.Take(10)) +
+                                         (r.OriginalsNotDeleted.Count > 10 ? Environment.NewLine + "… and " + (r.OriginalsNotDeleted.Count - 10) + " more (all are in the log)" : "");
+                        }
+                        // done: again only with Replace on, and never once its originals are gone
+                        row.CanCorrect = overwrite && !(deleteOriginals && r.OriginalsDeleted > 0);
                         ok++;
                     }
                     logLines.Add(row.Status + "  " + entry + (r.OutputFolder != null ? " -> " + r.OutputFolder : ""));
@@ -523,6 +552,7 @@ namespace DicomTiltCorrector.App
                      (skipped > 0 ? ", " + skipped + " skipped" : "") + (failed > 0 ? ", " + failed + " failed" : "") + ".";
             AppLog.Info("Correction finished: " + Result + " (" + Elapsed(clock.Elapsed) + ")", logLines);
             foreach (SeriesRow r in todo) r.Include = false;   // done; a later Correct won't repeat them
+            Counts();
             ShowFinished(cancelledAt >= 0, _batch.Count(r => r.Outcome == RowOutcome.Corrected), _batch.Count(r => r.Failed),
                          _batch.Count(r => r.Outcome == RowOutcome.Skipped), _batch.Count, _batchOutput, clock.Elapsed);
             _failedRows = new HashSet<SeriesRow>(_batch.Where(r => r.Failed));

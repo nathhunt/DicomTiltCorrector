@@ -111,21 +111,21 @@ public static class SimpleItkResampler
             src.SetDirection(new VectorDouble(geo.Direction));
 
             var d = geo.Direction;
-            progress.Report($"[ITK] Input size     : {nx} x {ny} x {nz}");
-            progress.Report($"[ITK] Input spacing  : {geo.Spacing[0]:F4} x {geo.Spacing[1]:F4} x {geo.Spacing[2]:F4} mm (slice step)");
-            progress.Report($"[ITK] Input origin   : ({geo.Origin[0]:F3}, {geo.Origin[1]:F3}, {geo.Origin[2]:F3})");
-            progress.Report($"[ITK] Row direction  : ({d[0]:F6}, {d[3]:F6}, {d[6]:F6})");
-            progress.Report($"[ITK] Col direction  : ({d[1]:F6}, {d[4]:F6}, {d[7]:F6})");
-            progress.Report($"[ITK] Slice step dir : ({d[2]:F6}, {d[5]:F6}, {d[8]:F6})");
+            DicomTiltCorrector.Core.Logging.AppLog.Debug($"[ITK] Input size     : {nx} x {ny} x {nz}");
+            DicomTiltCorrector.Core.Logging.AppLog.Debug($"[ITK] Input spacing  : {geo.Spacing[0]:F4} x {geo.Spacing[1]:F4} x {geo.Spacing[2]:F4} mm (slice step)");
+            DicomTiltCorrector.Core.Logging.AppLog.Debug($"[ITK] Input origin   : ({geo.Origin[0]:F3}, {geo.Origin[1]:F3}, {geo.Origin[2]:F3})");
+            DicomTiltCorrector.Core.Logging.AppLog.Debug($"[ITK] Row direction  : ({d[0]:F6}, {d[3]:F6}, {d[6]:F6})");
+            DicomTiltCorrector.Core.Logging.AppLog.Debug($"[ITK] Col direction  : ({d[1]:F6}, {d[4]:F6}, {d[7]:F6})");
+            DicomTiltCorrector.Core.Logging.AppLog.Debug($"[ITK] Slice step dir : ({d[2]:F6}, {d[5]:F6}, {d[8]:F6})");
 
             // ── Output grid: the axis-aligned bounding box of the tilted volume ──
             double outSx = geo.Spacing[0], outSy = geo.Spacing[1], outSz = outputSliceSpacingMm;
             var (aabbOrigin, gridSize) = VolumeGeometry.ComputeAxisAlignedBoundingBox(
                 geo.Origin, geo.Direction, geo.Spacing, geo.Size, outSx, outSy, outSz);
 
-            progress.Report($"[ITK] Output size    : {gridSize[0]} x {gridSize[1]} x {gridSize[2]}");
-            progress.Report($"[ITK] Output spacing : {outSx:F4} x {outSy:F4} x {outSz:F4} mm");
-            progress.Report($"[ITK] Output origin  : ({aabbOrigin[0]:F3}, {aabbOrigin[1]:F3}, {aabbOrigin[2]:F3})");
+            progress.Report($"Resampling {nx} × {ny} × {nz} → {gridSize[0]} × {gridSize[1]} × {gridSize[2]} voxels " +
+                            $"({outSx:F3} × {outSy:F3} × {outSz:F3} mm, linear)…");
+            DicomTiltCorrector.Core.Logging.AppLog.Debug($"[ITK] Output origin  : ({aabbOrigin[0]:F3}, {aabbOrigin[1]:F3}, {aabbOrigin[2]:F3})");
 
             ct.ThrowIfCancellationRequested();
 
@@ -138,9 +138,7 @@ public static class SimpleItkResampler
             resample.SetDefaultPixelValue(PixelCodec.BackgroundHu);
             resample.SetOutputPixelType(PixelIDValueEnum.sitkFloat32);
 
-            progress.Report("[ITK] Resampling (linear interpolation)…");
             Image result = resample.Execute(src);
-            progress.Report("[ITK] Resampling complete.");
             return result;
         }
         finally

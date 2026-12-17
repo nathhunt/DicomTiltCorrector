@@ -24,6 +24,16 @@ public class CliTests
         defaults.Targets.For(PatientOrientation.HFP).Should().Be(PatientOrientation.HFP, "the settings are not changed");
     }
 
+    [Fact]
+    public void Parse_Originals_KeptByDefault_DeleteFromSettingsOrOption()
+    {
+        CliOptions.Parse(new[] { "in" }, new CorrectorSettings()).DeleteOriginals.Should().BeFalse();
+        CliOptions.Parse(new[] { "in", "--delete-originals" }, new CorrectorSettings()).DeleteOriginals.Should().BeTrue();
+        var deleting = new CorrectorSettings { DeleteOriginals = true };
+        CliOptions.Parse(new[] { "in" }, deleting).DeleteOriginals.Should().BeTrue();
+        CliOptions.Parse(new[] { "in", "--keep-originals" }, deleting).DeleteOriginals.Should().BeFalse();
+    }
+
     [Theory]
     [InlineData("--hfs-to", "HFP", "supine")]
     [InlineData("--ffp-to", "FFS", "prone")]

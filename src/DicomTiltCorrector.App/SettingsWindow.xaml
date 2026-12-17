@@ -16,6 +16,12 @@
                 <TextBox Text="{Binding InputFolder, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Default input folder" />
             </DockPanel>
             <CheckBox Content="Include subfolders" IsChecked="{Binding IncludeSubfolders}" Margin="0,8,0,0" />
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <TextBlock Text="After correcting" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <ComboBox ItemsSource="{Binding OriginalsChoices}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding DeleteOriginals}"
+                          MinWidth="190" AutomationProperties.Name="Default for the original files after correcting"
+                          ToolTip="Delete: each series' original files are deleted once its corrected series is written (the app asks first)." />
+            </StackPanel>
 
             <TextBlock Text="Output folder" Style="{StaticResource SectionTitle}" Margin="0,18,0,8" />
             <DockPanel>

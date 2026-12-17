@@ -25,7 +25,7 @@ public class OutputAndSettingsTests
     {
         using var t = new TempFolder();
         string path = t.Sub("s.json");
-        var s = new CorrectorSettings { InputFolder = @"\\server\in", Overwrite = true };
+        var s = new CorrectorSettings { InputFolder = @"\\server\in", Overwrite = true, DeleteOriginals = true };
         s.Targets.Set(PatientOrientation.FFS, PatientOrientation.HFS);
 
         s.Save(path).Should().BeNull();
@@ -35,6 +35,7 @@ public class OutputAndSettingsTests
         error.Should().BeNull();
         loaded.InputFolder.Should().Be(@"\\server\in");
         loaded.Overwrite.Should().BeTrue();
+        loaded.DeleteOriginals.Should().BeTrue();
         loaded.Targets.For(PatientOrientation.FFS).Should().Be(PatientOrientation.HFS);
         loaded.Targets.For(PatientOrientation.HFP).Should().Be(PatientOrientation.HFP);
     }
@@ -72,5 +73,6 @@ public class OutputAndSettingsTests
 
         error.Should().Contain("could not be read");
         s.Overwrite.Should().BeFalse();
+        s.DeleteOriginals.Should().BeFalse("the originals are kept unless asked otherwise");
     }
 }

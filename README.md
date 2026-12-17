@@ -13,13 +13,13 @@ There are two programs. Both are in the same folder and share the same settings:
 
 ## The app
 
-1. **From.** Choose the folder with the CT series. Subfolders are optional. The app reads every DICOM file in the folder and groups the files into series. You can also drop a folder on the window.
+1. **From.** Choose the folder with the CT series. Subfolders are optional. The app reads every DICOM file in the folder and groups the files into series. You can also drop a folder on the window. **After correcting** chooses what happens to the original files: **Keep the originals** (the default) or **Delete the originals**. With Delete, the app asks before it starts. Each series' originals are deleted only once its corrected series is completely written. Series that fail, are cancelled or are skipped keep theirs.
 2. **To.** Choose the output folder. Each corrected series goes into a folder of its own, named `<PatientID>_S<series number + 1000>_<description>-Rsmpld`.
 3. **Resample into.** Choose the position each patient position becomes. The defaults come from Settings. A change made here lasts for the session, and "Back to the defaults" restores them.
 4. **The list.** Each series shows its patient, study date, slices, tilt and **Position** (the position it was scanned in), then **Resample to** (the position it will be written in). Resample to can be changed for one series. When it differs from the scanned position, it is highlighted and its tooltip gives the new Patient Position and Image Orientation.
-5. **Correct.** Correct only works on ticked series. A progress panel shows while it runs. Selecting a row shows that series' steps and any error, with Retry and Open folder buttons. Cancel stops straight away, and no half-written series is left behind.
+5. **Correct.** The ticked series are corrected one at a time, top to bottom. The row being corrected is highlighted and kept in view. A failure doesn't stop the run. Each row ends as Corrected, Skipped, Failed or Cancelled, and is then unticked. A corrected series can be ticked again only if Replace is on, and never once its originals are deleted. Selecting a row shows its steps and any error, with Retry and Open folder buttons. Cancel stops straight away, and no half-written series is left behind.
 
-Some series are listed but can't be ticked. The reason is shown, and "Show the series that won't be corrected" hides or shows them:
+Some series are listed but can't be ticked. The reason is shown, and "Show skipped series" hides or shows them:
 
 - series with no tilt;
 - series corrected before (unless Replace is on);
@@ -27,7 +27,7 @@ Some series are listed but can't be ticked. The reason is shown, and "Show the s
 
 **Settings** (the gear button) holds the defaults for everyone using this copy of the app. They are locked until you press Unlock:
 
-- input and output folders, subfolders, Replace;
+- input and output folders, subfolders, Replace, and whether the originals are kept or deleted;
 - the default **Resample into** position for each of HFS, FFS, HFP and FFP;
 - whether skipped series are shown;
 - the log folder, how long logs are kept, and debug logging.
@@ -54,6 +54,9 @@ DicomTiltCorrectorCli [inputFolder] [outputFolder] [options]
 
   -s, --subfolders      Include subfolders of the input folder (--no-subfolders: don't)
   -o, --overwrite       Replace series already in the output folder (--no-overwrite: don't)
+      --delete-originals
+                        Delete each series' original files once it is corrected
+                        (--keep-originals: keep them; the default unless set in Settings)
   -l, --list            Only list the series found and what would be done
   -v, --verbose         Show every step of each correction
       --hfs-to HFS|FFS  The position head-first supine series are resampled into
@@ -94,7 +97,7 @@ For each corrected series:
 - The slice spacing is the series' Slice Thickness, or the median gap between slices if Slice Thickness is missing. Slice Thickness and Spacing Between Slices are set to that spacing. Pixel spacing in the rows and columns is unchanged. Instance numbers run from inferior to superior.
 - Pixels are the original rescale (slope and intercept) applied to linearly interpolated HU values, rounded and clamped to the stored range. Areas outside the scanned field are −1000 HU (air).
 - The other tags, Specific Character Set and window/level included, are copied from the nearest source slice. Tags that no longer apply are rewritten (geometry, instance UIDs and numbers) or left out (smallest/largest pixel value, pixel padding).
-- The original files are never changed. Each series is written to a temporary folder, then moved into place.
+- The original files are never changed, and are only deleted if "Delete the originals" (or `--delete-originals`) is chosen. Each series is written to a temporary folder, then moved into place; with Delete, its originals are deleted after that, once all its corrected files are in its folder.
 
 ## Inputs
 

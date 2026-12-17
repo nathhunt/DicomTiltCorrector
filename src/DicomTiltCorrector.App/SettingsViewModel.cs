@@ -22,6 +22,12 @@ namespace DicomTiltCorrector.App
         [ObservableProperty] private string _outputFolder;
         [ObservableProperty] private bool _includeSubfolders;
         [ObservableProperty] private bool _overwrite;
+        [ObservableProperty] private bool _deleteOriginals;
+        public IReadOnlyList<KeyValuePair<bool, string>> OriginalsChoices { get; } = new[]
+        {
+            new KeyValuePair<bool, string>(false, "Keep the originals"),
+            new KeyValuePair<bool, string>(true, "Delete the originals"),
+        };
         [ObservableProperty] private bool _showSkipped;
 
         public IReadOnlyList<TargetChoice> SupineChoices { get; } = TargetChoice.For(PatientOrientation.HFS);
@@ -52,6 +58,7 @@ namespace DicomTiltCorrector.App
             _outputFolder = settings.OutputFolder ?? "";
             _includeSubfolders = settings.IncludeSubfolders;
             _overwrite = settings.Overwrite;
+            _deleteOriginals = settings.DeleteOriginals;
             _showSkipped = settings.ShowSkipped;
             _hfsTarget = settings.Targets.Hfs;
             _ffsTarget = settings.Targets.Ffs;
@@ -124,6 +131,7 @@ namespace DicomTiltCorrector.App
             Settings.OutputFolder = output;
             Settings.IncludeSubfolders = IncludeSubfolders;
             Settings.Overwrite = Overwrite;
+            Settings.DeleteOriginals = DeleteOriginals;
             Settings.ShowSkipped = ShowSkipped;
             Settings.Targets = targets;
             bool logChanged = !string.Equals((Settings.LogFolder ?? "").Trim(), (LogFolder ?? "").Trim(), StringComparison.OrdinalIgnoreCase)
