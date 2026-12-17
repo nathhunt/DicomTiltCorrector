@@ -11,25 +11,63 @@ There are two programs. Both are in the same folder and share the same settings:
 
 > **Before clinical use:** check each position you use (HFS, FFS, HFP, FFP) with a tilted phantom scan. Import the corrected series into Eclipse and confirm the anatomy, orientation labels and couch position are right.
 
-## The app
+## Using the app
 
-1. **From.** Choose the folder with the CT series. Subfolders are optional. The app reads every DICOM file in the folder and groups the files into series. You can also drop a folder on the window. **After correcting** chooses what happens to the original files: **Keep the originals** (the default) or **Delete the originals**. With Delete, the app asks before it starts. Each series' originals are deleted only once its corrected series is completely written. Series that fail, are cancelled or are skipped keep theirs.
-2. **To.** Choose the output folder. Each corrected series goes into a folder of its own, named `<PatientID>_S<series number + 1000>_<description>-Rsmpld`.
-3. **Resample into.** Choose the position each patient position becomes. The defaults come from Settings. A change made here lasts for the session, and "Back to the defaults" restores them.
-4. **The list.** Each series shows its patient, study date, slices, tilt and **Position** (the position it was scanned in), then **Resample to** (the position it will be written in). Resample to can be changed for one series. When it differs from the scanned position, it is highlighted and its tooltip gives the new Patient Position and Image Orientation.
-5. **Correct.** The ticked series are corrected one at a time, top to bottom. The row being corrected is highlighted and kept in view. A failure doesn't stop the run. Each row ends as Corrected, Skipped, Failed or Cancelled, and is then unticked. A corrected series can be ticked again only if Replace is on, and never once its originals are deleted. Selecting a row shows its steps and any error, with Retry and Open folder buttons. Cancel stops straight away, and no half-written series is left behind.
+The images below are renders of the app's layout with demo data, not screenshots.
 
-Some series are listed but can't be ticked. The reason is shown, and "Show skipped series" hides or shows them:
+### 1. Choose the folders and positions
 
-- series with no tilt;
-- series corrected before (unless Replace is on);
-- series the app can't correct.
+![The main window with five series listed](docs/images/main.png)
 
-**Settings** (the gear button) holds the defaults for everyone using this copy of the app. They are locked until you press Unlock:
+1. **From.** Choose the folder with the CT series, or drop a folder on the window. Tick **Include subfolders** to search below it too. The app reads every DICOM file and groups the files into series.
+2. **After correcting.** Choose what happens to the original files: **Keep the originals** (the default) or **Delete the originals**.
+3. **To.** Choose the output folder. Each corrected series gets its own folder, named `<PatientID>_S<series number + 1000>_<description>-Rsmpld`. Tick **Replace series already corrected** to redo a series whose folder already exists.
+4. **Resample into.** Choose the position each patient position becomes. Supine can only become supine, and prone only prone. The defaults come from Settings. A change here lasts for the session, and **Back to the defaults** restores them. A line under the box lists the positions that will change, e.g. "Changes position: FFS → HFS".
 
-- input and output folders, subfolders, Replace, and whether the originals are kept or deleted;
-- the default **Resample into** position for each of HFS, FFS, HFP and FFP;
-- whether skipped series are shown;
+### 2. Check the list
+
+The list fills as soon as the From folder is read. Each row is one series:
+
+- **Position** is the position it was scanned in.
+- **Resample to** is the position it will be written in. It follows the Resample into box, but can be changed for one series. When it differs from the scanned position it is highlighted, and its tooltip gives the new Patient Position and Image Orientation.
+- The summary above the list counts the series to correct and those that will be skipped.
+
+Every series that can be corrected starts ticked. **All** and **None** change the ticks, and ↻ reads the folder again. Some series are listed but can't be ticked; their Status gives the reason:
+
+- no tilt;
+- corrected before (unless Replace is on);
+- something the app can't correct, such as an unsupported Patient Position or compressed pixels.
+
+**Show skipped series** hides or shows these.
+
+### 3. Correct
+
+Press **Correct n series**. With **Delete the originals**, the app asks first.
+
+- The From/To/Resample section folds to one line, and the ticks and positions are locked.
+- The ticked series are corrected one at a time, top to bottom. The current row is highlighted and kept in view, and its Status shows the step.
+- The bar and the panel at the bottom show progress ("Correcting 2 of 5…") and the number corrected or failed so far. The window title and taskbar button show progress too.
+- A failure doesn't stop the run. **Cancel** stops straight away: nothing is written for the series in progress, and the rest are marked "Not corrected (cancelled)".
+
+### 4. Review the result
+
+![The finished run, with one series' details open](docs/images/finished.png)
+
+- Each row ends as **Corrected** (e.g. "FFS → HFS, 125 slices"), **Skipped**, **Failed** or **Cancelled**, and is unticked so pressing Correct again doesn't repeat it. A corrected series can be ticked again only with Replace on, and never once its originals are deleted.
+- The panel turns green (all corrected), red (some failed) or grey (cancelled). After failures, **Show failed (n)** filters the list and **↻ Retry n failed** runs just those again.
+- Click a row to see its steps and any error, with **Open folder** (its corrected series), **Copy** (series, error and steps) and, for a failed series, **Retry this series**.
+- **Edit** (or ✕) closes the result and opens From/To again.
+
+With **Delete the originals**, each series' original files are deleted only once its corrected series is completely in its folder. Series that fail, are cancelled or are skipped keep theirs. If a file can't be deleted (locked, or no permission), the row is shown in the warning colour and lists the files.
+
+### Settings
+
+![The Settings window, unlocked](docs/images/settings.png)
+
+The gear button opens the defaults for everyone using this copy of the app. They are locked until you press **Unlock to edit**:
+
+- input and output folders, Include subfolders, After correcting (keep or delete the originals), Replace, Show skipped series;
+- the default **Resample into** position for each of HFS, FFS, HFP and FFP (**Same as scanned** sets each to keep its position);
 - the log folder, how long logs are kept, and debug logging.
 
 ## Positions
