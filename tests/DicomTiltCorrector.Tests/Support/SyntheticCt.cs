@@ -34,6 +34,7 @@ public static class SyntheticCt
         public int SeriesNumber { get; init; } = 3;
         public string SeriesDescription { get; init; } = "Head 2.5mm";
         public string PatientName { get; init; } = "TEST^PHANTOM";
+        public string PatientId { get; init; } = "PHANTOM01";
         public string Modality { get; init; } = "CT";
         public bool Shuffle { get; init; } = true;
     }
@@ -113,7 +114,7 @@ public static class SyntheticCt
                 { DicomTag.SOPInstanceUID, $"{o.SeriesUid}.{k + 1}" },
                 { DicomTag.Modality, o.Modality },
                 { DicomTag.PatientName, o.PatientName },
-                { DicomTag.PatientID, "PHANTOM01" },
+                { DicomTag.PatientID, o.PatientId },
                 { DicomTag.StudyDate, "20261217" },
                 { DicomTag.StudyInstanceUID, study },
                 { DicomTag.SeriesInstanceUID, o.SeriesUid },

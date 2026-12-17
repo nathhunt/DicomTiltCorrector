@@ -1,0 +1,28 @@
+name: Screenshots
+
+# Takes the README's screenshots of the app (docs/images) on Windows, from synthetic series.
+# Download the "screenshots" artifact and commit the PNGs to docs/images to update them.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "src/DicomTiltCorrector.App/**"
+      - "tools/DicomTiltCorrector.Screenshots/**"
+      - ".github/workflows/Screenshots.yml"
+
+jobs:
+  screenshots:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Take the screenshots
+        run: dotnet run --project tools/DicomTiltCorrector.Screenshots -c Release -- screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots/*.png
+          if-no-files-found: error
