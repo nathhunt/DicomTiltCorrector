@@ -28,8 +28,8 @@ namespace DicomTiltCorrector.App.Shared
             get
             {
                 return Unlocked
-                    ? "Unlocked: changes to these settings apply to everyone using this copy of the app."
-                    : "These settings apply to everyone using this copy of the app. They are locked so they aren't changed by accident.";
+                    ? "Unlocked: changes apply to everyone."
+                    : "These settings apply to everyone, so they are locked.";
             }
         }
 

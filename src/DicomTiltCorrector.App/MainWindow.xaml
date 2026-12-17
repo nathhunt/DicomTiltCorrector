@@ -30,7 +30,7 @@
             </Button>
             <StackPanel>
                 <TextBlock Text="Correct gantry tilt in CT series" Style="{StaticResource PageTitle}" />
-                <TextBlock Text="{Binding FixedOptions}" Style="{StaticResource Secondary}" TextWrapping="Wrap" TextTrimming="None" Margin="0,2,0,0" />
+                <TextBlock Text="{Binding FixedOptions}" Style="{StaticResource Secondary}" Margin="0,2,0,0" ToolTip="{Binding FixedOptionsDetail}" />
             </StackPanel>
         </DockPanel>
 
@@ -87,7 +87,7 @@
                 <!-- From -->
                 <Border Style="{StaticResource Box}">
                     <StackPanel>
-                        <TextBlock Text="From (the CT series)" Style="{StaticResource SectionTitle}" />
+                        <TextBlock Text="From" Style="{StaticResource SectionTitle}" ToolTip="The folder with the CT series (a folder can also be dropped on the window)" />
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Content="Browse…" Command="{Binding BrowseInputCommand}" Padding="12,5" Margin="8,0,0,0" />
                             <TextBox Text="{Binding InputFolder, UpdateSourceTrigger=PropertyChanged, Delay=500}" AutomationProperties.Name="Input folder" />
@@ -97,15 +97,13 @@
                                     VerticalAlignment="Center" Visibility="{Binding InputIsDefault, Converter={StaticResource InverseBoolToVisibility}}" />
                             <CheckBox Content="Include subfolders" IsChecked="{Binding IncludeSubfolders}" />
                         </DockPanel>
-                        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0"
-                                   Text="Every DICOM file in the folder is read and grouped into series; a folder can also be dropped on the window." />
                     </StackPanel>
                 </Border>
 
                 <!-- To -->
                 <Border Grid.Column="2" Style="{StaticResource Box}">
                     <StackPanel>
-                        <TextBlock Text="To (a folder for each corrected series)" Style="{StaticResource SectionTitle}" />
+                        <TextBlock Text="To" Style="{StaticResource SectionTitle}" ToolTip="Each corrected series gets its own folder: PatientID_S(series number + 1000)_description-Rsmpld" />
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Content="Browse…" Command="{Binding BrowseOutputCommand}" Padding="12,5" Margin="8,0,0,0" />
                             <TextBox Text="{Binding OutputFolder, UpdateSourceTrigger=PropertyChanged, Delay=500}" AutomationProperties.Name="Output folder" />
@@ -116,8 +114,6 @@
                             <CheckBox Content="Replace series already corrected" IsChecked="{Binding Overwrite}"
                                       ToolTip="A series whose output folder already has files is otherwise left out" />
                         </DockPanel>
-                        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0"
-                                   Text="Folder: patient ID_S(series number + 1000)_description-Rsmpld. The default folders are set in Settings." />
                     </StackPanel>
                 </Border>
             </Grid>
@@ -135,35 +131,35 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" MaxWidth="250" />
-                            <ColumnDefinition Width="28" />
+                            <ColumnDefinition Width="*" MaxWidth="260" />
+                            <ColumnDefinition Width="32" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" MaxWidth="250" />
+                            <ColumnDefinition Width="*" MaxWidth="260" />
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <TextBlock Text="Head first supine (HFS)" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" Text="→" Margin="10,0" VerticalAlignment="Center" />
-                        <ComboBox Grid.Column="2" ItemsSource="{Binding SupineChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding HfsTarget}"
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="HFS" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip="Head first supine" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="→" Margin="10,0,10,0" VerticalAlignment="Center" />
+                        <ComboBox Grid.Row="0" Grid.Column="2" ItemsSource="{Binding SupineChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding HfsTarget}"
                                   AutomationProperties.Name="Head first supine series are resampled into" />
-                        <TextBlock Grid.Row="1" Text="Feet first supine (FFS)" VerticalAlignment="Center" Margin="0,8,0,0" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="FFS" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip="Feet first supine" Margin="0,8,0,0" />
                         <TextBlock Grid.Row="1" Grid.Column="1" Text="→" Margin="10,8,10,0" VerticalAlignment="Center" />
-                        <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{Binding SupineChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding FfsTarget}"
-                                  Margin="0,8,0,0" AutomationProperties.Name="Feet first supine series are resampled into" />
-
-                        <TextBlock Grid.Column="4" Text="Head first prone (HFP)" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="5" Text="→" Margin="10,0" VerticalAlignment="Center" />
-                        <ComboBox Grid.Column="6" ItemsSource="{Binding ProneChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding HfpTarget}"
+                        <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{Binding SupineChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding FfsTarget}" Margin="0,8,0,0"
+                                  AutomationProperties.Name="Feet first supine series are resampled into" />
+                        <TextBlock Grid.Row="0" Grid.Column="4" Text="HFP" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip="Head first prone" />
+                        <TextBlock Grid.Row="0" Grid.Column="5" Text="→" Margin="10,0,10,0" VerticalAlignment="Center" />
+                        <ComboBox Grid.Row="0" Grid.Column="6" ItemsSource="{Binding ProneChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding HfpTarget}"
                                   AutomationProperties.Name="Head first prone series are resampled into" />
-                        <TextBlock Grid.Row="1" Grid.Column="4" Text="Feet first prone (FFP)" VerticalAlignment="Center" Margin="0,8,0,0" />
+                        <TextBlock Grid.Row="1" Grid.Column="4" Text="FFP" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip="Feet first prone" Margin="0,8,0,0" />
                         <TextBlock Grid.Row="1" Grid.Column="5" Text="→" Margin="10,8,10,0" VerticalAlignment="Center" />
-                        <ComboBox Grid.Row="1" Grid.Column="6" ItemsSource="{Binding ProneChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding FfpTarget}"
-                                  Margin="0,8,0,0" AutomationProperties.Name="Feet first prone series are resampled into" />
+                        <ComboBox Grid.Row="1" Grid.Column="6" ItemsSource="{Binding ProneChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding FfpTarget}" Margin="0,8,0,0"
+                                  AutomationProperties.Name="Feet first prone series are resampled into" />
                     </Grid>
-                    <TextBlock Text="{Binding TargetsSummary}" Style="{StaticResource Hint}" Margin="0,8,0,0" />
+                    <TextBlock Text="{Binding TargetsSummary}" Style="{StaticResource Hint}" Margin="0,8,0,0"
+                               Visibility="{Binding TargetsSummary, Converter={StaticResource NotEmptyToVisibility}}" />
                 </StackPanel>
             </Border>
         </StackPanel>

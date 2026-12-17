@@ -10,69 +10,67 @@
 
         <!-- All of these apply to everyone (the app and the command-line tool): greyed out until unlocked -->
         <StackPanel IsEnabled="{Binding Lock.Unlocked}">
-            <TextBlock Text="Default input folder (the CT series)" Style="{StaticResource SectionTitle}" />
+            <TextBlock Text="Input folder" Style="{StaticResource SectionTitle}" />
             <DockPanel>
                 <Button DockPanel.Dock="Right" Content="Browse…" Command="{Binding BrowseInputCommand}" Padding="12,5" Margin="8,0,0,0" />
                 <TextBox Text="{Binding InputFolder, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Default input folder" />
             </DockPanel>
             <CheckBox Content="Include subfolders" IsChecked="{Binding IncludeSubfolders}" Margin="0,8,0,0" />
 
-            <TextBlock Text="Default output folder (the corrected series, a folder each)" Style="{StaticResource SectionTitle}" Margin="0,18,0,8" />
+            <TextBlock Text="Output folder" Style="{StaticResource SectionTitle}" Margin="0,18,0,8" />
             <DockPanel>
                 <Button DockPanel.Dock="Right" Content="Browse…" Command="{Binding BrowseOutputCommand}" Padding="12,5" Margin="8,0,0,0" />
                 <TextBox Text="{Binding OutputFolder, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Default output folder" />
             </DockPanel>
-            <CheckBox Content="Replace series already corrected into the output folder" IsChecked="{Binding Overwrite}" Margin="0,8,0,0" />
-            <CheckBox Content="Show the series that won't be corrected (with the reason)" IsChecked="{Binding ShowSkipped}" Margin="0,6,0,0" />
+            <CheckBox Content="Replace series already corrected" IsChecked="{Binding Overwrite}" Margin="0,8,0,0" />
+            <CheckBox Content="Show skipped series" IsChecked="{Binding ShowSkipped}" Margin="0,6,0,0" />
 
             <!-- The default target position for each patient position -->
             <DockPanel Margin="0,18,0,8">
-                <Button DockPanel.Dock="Right" Content="Keep every position" Command="{Binding SamePositionsCommand}" Style="{StaticResource LinkButton}" FontSize="12"
-                        VerticalAlignment="Bottom" ToolTip="Each series is resampled into the position it was scanned in" />
-                <TextBlock Text="Resample into (the default for each patient position)" Style="{StaticResource SectionTitle}" Margin="0" />
+                <Button DockPanel.Dock="Right" Content="Same as scanned" Command="{Binding SamePositionsCommand}" Style="{StaticResource LinkButton}" FontSize="12"
+                        VerticalAlignment="Bottom" ToolTip="Each series keeps the position it was scanned in" />
+                <TextBlock Text="Resample into" Style="{StaticResource SectionTitle}" Margin="0"
+                           ToolTip="The default for each patient position. Supine can only become supine, and prone only prone." />
             </DockPanel>
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="230" />
-                    <ColumnDefinition Width="28" />
+                    <ColumnDefinition Width="*" MaxWidth="260" />
+                    <ColumnDefinition Width="32" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="230" />
+                    <ColumnDefinition Width="*" MaxWidth="260" />
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <TextBlock Text="Head first supine (HFS)" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Text="→" Margin="10,0" VerticalAlignment="Center" />
-                <ComboBox Grid.Column="2" ItemsSource="{Binding SupineChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding HfsTarget}"
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="HFS" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip="Head first supine" />
+                <TextBlock Grid.Row="0" Grid.Column="1" Text="→" Margin="10,0,10,0" VerticalAlignment="Center" />
+                <ComboBox Grid.Row="0" Grid.Column="2" ItemsSource="{Binding SupineChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding HfsTarget}"
                           AutomationProperties.Name="Head first supine series are resampled into" />
-                <TextBlock Grid.Row="1" Text="Feet first supine (FFS)" VerticalAlignment="Center" Margin="0,8,0,0" />
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="FFS" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip="Feet first supine" Margin="0,8,0,0" />
                 <TextBlock Grid.Row="1" Grid.Column="1" Text="→" Margin="10,8,10,0" VerticalAlignment="Center" />
-                <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{Binding SupineChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding FfsTarget}"
-                          Margin="0,8,0,0" AutomationProperties.Name="Feet first supine series are resampled into" />
-
-                <TextBlock Grid.Column="4" Text="Head first prone (HFP)" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="5" Text="→" Margin="10,0" VerticalAlignment="Center" />
-                <ComboBox Grid.Column="6" ItemsSource="{Binding ProneChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding HfpTarget}"
+                <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{Binding SupineChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding FfsTarget}" Margin="0,8,0,0"
+                          AutomationProperties.Name="Feet first supine series are resampled into" />
+                <TextBlock Grid.Row="0" Grid.Column="4" Text="HFP" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip="Head first prone" />
+                <TextBlock Grid.Row="0" Grid.Column="5" Text="→" Margin="10,0,10,0" VerticalAlignment="Center" />
+                <ComboBox Grid.Row="0" Grid.Column="6" ItemsSource="{Binding ProneChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding HfpTarget}"
                           AutomationProperties.Name="Head first prone series are resampled into" />
-                <TextBlock Grid.Row="1" Grid.Column="4" Text="Feet first prone (FFP)" VerticalAlignment="Center" Margin="0,8,0,0" />
+                <TextBlock Grid.Row="1" Grid.Column="4" Text="FFP" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip="Feet first prone" Margin="0,8,0,0" />
                 <TextBlock Grid.Row="1" Grid.Column="5" Text="→" Margin="10,8,10,0" VerticalAlignment="Center" />
-                <ComboBox Grid.Row="1" Grid.Column="6" ItemsSource="{Binding ProneChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding FfpTarget}"
-                          Margin="0,8,0,0" AutomationProperties.Name="Feet first prone series are resampled into" />
+                <ComboBox Grid.Row="1" Grid.Column="6" ItemsSource="{Binding ProneChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding FfpTarget}" Margin="0,8,0,0"
+                          AutomationProperties.Name="Feet first prone series are resampled into" />
             </Grid>
-            <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0"
-                       Text="Supine series can only be resampled to a supine position, and prone to prone. The corrected series gets the chosen Patient Position and that position's standard axial Image Orientation. These are the defaults when the app opens; a different position can be chosen for a session or for one series." />
 
-            <TextBlock Text="Logs" Style="{StaticResource SectionTitle}" Margin="0,18,0,4" />
-            <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,8"
-                       Text="Everything the app does (folders scanned, series corrected with their positions, settings, errors) is logged: one file per user, computer and day. Empty folder = the Logs folder beside the app; everyone using the app must be able to write to it." />
+            <TextBlock Text="Logs" Style="{StaticResource SectionTitle}" Margin="0,18,0,8"
+                       ToolTip="One log file per user, computer and day. Everyone using the app must be able to write to the folder." />
             <DockPanel>
-                <Button DockPanel.Dock="Right" Content="Open" Command="{Binding OpenLogFolderCommand}" Padding="12,5" Margin="8,0,0,0" ToolTip="Open the folder the log is in now" />
+                <Button DockPanel.Dock="Right" Content="Open" Command="{Binding OpenLogFolderCommand}" Padding="12,5" Margin="8,0,0,0" ToolTip="{Binding LogWhere, Mode=OneWay}" />
                 <Button DockPanel.Dock="Right" Content="Browse…" Command="{Binding BrowseLogFolderCommand}" Padding="12,5" Margin="8,0,0,0" />
-                <TextBox Text="{Binding LogFolder, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Log folder" ToolTip="{Binding DefaultLogFolder}" />
+                <TextBox Text="{Binding LogFolder, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Log folder"
+                         ToolTip="Empty = the Logs folder beside the app" />
             </DockPanel>
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                 <TextBlock Text="Delete logs older than" VerticalAlignment="Center" Margin="0,0,10,0" />
@@ -86,13 +84,10 @@
                           ToolTip="Much more detail in the log, for finding a problem. It turns itself off when the time is up." />
                 <TextBlock Text="{Binding DebugNow, Mode=OneWay}" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="10,0,0,0" />
             </StackPanel>
-            <TextBlock Text="{Binding LogWhere, Mode=OneWay}" Style="{StaticResource Hint}" Margin="0,6,0,0" />
         </StackPanel>
 
-        <TextBlock Style="{StaticResource Hint}" Margin="0,14,0,0">
-            <Run Text="Saved beside the app, so everyone using this copy of the app (and its command-line tool) gets the same settings:" />
-            <LineBreak /><Run Text="{Binding FilePath, Mode=OneWay}" />
-        </TextBlock>
+        <TextBlock Text="Shared by everyone using this copy of the app and its command-line tool." Style="{StaticResource Hint}" Margin="0,14,0,0"
+                   ToolTip="{Binding FilePath, Mode=OneWay}" />
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
             <Button Content="Save" Click="Save_Click" Style="{DynamicResource AccentButtonStyle}" Padding="18,6" IsDefault="True"

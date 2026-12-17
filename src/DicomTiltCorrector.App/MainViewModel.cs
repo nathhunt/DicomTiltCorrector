@@ -52,7 +52,7 @@ namespace DicomTiltCorrector.App
             {
                 var t = CurrentTargets();
                 var changes = PatientOrientations.All.Where(p => t.For(p) != p).Select(p => p + " → " + t.For(p)).ToList();
-                return changes.Count == 0 ? "Each series keeps the position it was scanned in." : "Changes position: " + string.Join(", ", changes) + ".";
+                return changes.Count == 0 ? "" : "Changes position: " + string.Join(", ", changes);
             }
         }
 
@@ -142,13 +142,14 @@ namespace DicomTiltCorrector.App
         public string EnvironmentText { get { return AppVersion.EnvironmentText; } }
 
         public string FixedOptions { get; } =
-            "Each tilted CT series is resampled to axial slices (linear interpolation, slice spacing from Slice Thickness) and written as a new series: " +
-            "series number + 1000, description + \"-Rsmpld\". The original files are not changed.";
+            "Resamples tilted CT series to axial slices, as new series. The originals are not changed.";
+        public string FixedOptionsDetail { get; } =
+            "Linear interpolation; slice spacing = Slice Thickness. Each new series: series number + 1000, description + \"-Rsmpld\".";
 
         public int ToCorrect { get { return _all.Count(r => r.Include && r.CanCorrect); } }
         public int SkippedCount { get { return _all.Count(r => !r.CanCorrect); } }
         public string CorrectText { get { int n = ToCorrect; return n == 1 ? "Correct 1 series" : "Correct " + n + " series"; } }
-        public string ShowSkippedText { get { return "Show the series that won't be corrected (" + SkippedCount + ")"; } }
+        public string ShowSkippedText { get { return "Show skipped series (" + SkippedCount + ")"; } }
         public bool InputIsDefault { get { return SamePath(InputFolder, _settings.InputFolder); } }
         public bool OutputIsDefault { get { return SamePath(OutputFolder, _settings.OutputFolder); } }
 
@@ -166,7 +167,7 @@ namespace DicomTiltCorrector.App
             if (folderArg != null) { _applying = true; InputFolder = folderArg; _applying = false; }
             if (error != null) Message = error;
             else if (string.IsNullOrWhiteSpace(_settings.InputFolder) || string.IsNullOrWhiteSpace(_settings.OutputFolder))
-                Message = "Set the default input and output folders in Settings (they are saved beside the app, in " + CorrectorSettings.FileName + ").";
+                Message = "Set the default folders in Settings.";
             Refresh();
         }
 
@@ -243,7 +244,7 @@ namespace DicomTiltCorrector.App
 
             ScanResult scan = null;
             string problem = null;
-            if (input.Length == 0) problem = "Choose the input folder (the default is set in Settings).";
+            if (input.Length == 0) problem = "Choose an input folder.";
             else if (!Directory.Exists(input)) problem = "The input folder was not found: " + input;
             else if (output.Length > 0 && SamePath(Full(input), Full(output))) problem = "The output folder must not be the input folder.";
             AppLog.Debug("Listing the series", "Input", input, "Include subfolders", subfolders, "Output folder", output, "Replace", overwrite, "Problem", problem ?? "(none)");
@@ -281,7 +282,7 @@ namespace DicomTiltCorrector.App
 
             if (problem != null) ListSummary = problem;
             else if (_all.Count == 0)
-                ListSummary = "No CT series found" + (scan.FilesExamined == 0 ? " (the folder is empty" + (subfolders ? ")." : "; tick Include subfolders if they are in subfolders).") : " in " + scan.FilesExamined + " files.");
+                ListSummary = "No CT series found" + (scan.FilesExamined == 0 ? (subfolders ? " (the folder is empty)" : " (try Include subfolders)") : " in " + scan.FilesExamined + " files");
             else
             {
                 int correct = _all.Count(r => r.CanCorrect), noTilt = _all.Count(r => r.Entry.State == SeriesState.NoTilt),
@@ -290,9 +291,8 @@ namespace DicomTiltCorrector.App
                 var parts = new List<string> { correct + " to correct" };
                 if (noTilt > 0) parts.Add(noTilt + " without tilt");
                 if (before > 0) parts.Add(before + " corrected before");
-                if (cannot > 0) parts.Add(cannot + " that can't be corrected");
-                if (scan.NonImage > 0) parts.Add(scan.NonImage + " other DICOM files left out");
-                if (scan.NotDicom > 0) parts.Add(scan.NotDicom + " files that aren't DICOM left out");
+                if (cannot > 0) parts.Add(cannot + " can't be corrected");
+                if (scan.NonImage + scan.NotDicom > 0) parts.Add(scan.NonImage + scan.NotDicom + " other files ignored");
                 ListSummary = _all.Count + " series: " + string.Join(" · ", parts);
             }
             Counts();
