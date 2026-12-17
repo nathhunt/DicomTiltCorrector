@@ -362,3 +362,9 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 /DicomTiltCorrector/Properties/launchSettings.json
+
+# Published app folders
+Deploy/
+
+# DICOM files hold patient data: never committed. Tests make their own in a temp folder.
+*.dcm

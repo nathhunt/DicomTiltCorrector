@@ -1,0 +1,104 @@
+<Window x:Class="DicomTiltCorrector.App.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Settings" Width="760" SizeToContent="Height" ResizeMode="NoResize"
+        Background="{DynamicResource ApplicationBackgroundBrush}" ShowInTaskbar="False">
+    <StackPanel Margin="24,18,24,18">
+        <TextBlock Text="Settings" Style="{StaticResource PageTitle}" Margin="0,0,0,14" />
+
+        <ContentControl Content="{Binding Lock}" ContentTemplate="{StaticResource SystemSettingsLockBar}" Focusable="False" Margin="0,0,0,14" />
+
+        <!-- All of these apply to everyone (the app and the command-line tool): greyed out until unlocked -->
+        <StackPanel IsEnabled="{Binding Lock.Unlocked}">
+            <TextBlock Text="Input folder" Style="{StaticResource SectionTitle}" />
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Browse…" Command="{Binding BrowseInputCommand}" Padding="12,5" Margin="8,0,0,0" />
+                <TextBox Text="{Binding InputFolder, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Default input folder" />
+            </DockPanel>
+            <CheckBox Content="Include subfolders" IsChecked="{Binding IncludeSubfolders}" Margin="0,8,0,0" />
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <TextBlock Text="After correcting" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <ComboBox ItemsSource="{Binding OriginalsChoices}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding DeleteOriginals}"
+                          MinWidth="190" AutomationProperties.Name="Default for the original files after correcting"
+                          ToolTip="Delete: each series' original files are deleted once its corrected series is written (the app asks first)." />
+            </StackPanel>
+
+            <TextBlock Text="Output folder" Style="{StaticResource SectionTitle}" Margin="0,18,0,8" />
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Browse…" Command="{Binding BrowseOutputCommand}" Padding="12,5" Margin="8,0,0,0" />
+                <TextBox Text="{Binding OutputFolder, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Default output folder" />
+            </DockPanel>
+            <CheckBox Content="Replace series already corrected" IsChecked="{Binding Overwrite}" Margin="0,8,0,0" />
+            <CheckBox Content="Show skipped series" IsChecked="{Binding ShowSkipped}" Margin="0,6,0,0" />
+
+            <!-- The default target position for each patient position -->
+            <DockPanel Margin="0,18,0,8">
+                <Button DockPanel.Dock="Right" Content="Same as scanned" Command="{Binding SamePositionsCommand}" Style="{StaticResource LinkButton}" FontSize="12"
+                        VerticalAlignment="Bottom" ToolTip="Each series keeps the position it was scanned in" />
+                <TextBlock Text="Resample into" Style="{StaticResource SectionTitle}" Margin="0"
+                           ToolTip="The default for each patient position. Supine can only become supine, and prone only prone." />
+            </DockPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" MaxWidth="260" />
+                    <ColumnDefinition Width="32" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" MaxWidth="260" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="HFS" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip="Head first supine" />
+                <TextBlock Grid.Row="0" Grid.Column="1" Text="→" Margin="10,0,10,0" VerticalAlignment="Center" />
+                <ComboBox Grid.Row="0" Grid.Column="2" ItemsSource="{Binding SupineChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding HfsTarget}"
+                          AutomationProperties.Name="Head first supine series are resampled into" />
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="FFS" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip="Feet first supine" Margin="0,8,0,0" />
+                <TextBlock Grid.Row="1" Grid.Column="1" Text="→" Margin="10,8,10,0" VerticalAlignment="Center" />
+                <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{Binding SupineChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding FfsTarget}" Margin="0,8,0,0"
+                          AutomationProperties.Name="Feet first supine series are resampled into" />
+                <TextBlock Grid.Row="0" Grid.Column="4" Text="HFP" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip="Head first prone" />
+                <TextBlock Grid.Row="0" Grid.Column="5" Text="→" Margin="10,0,10,0" VerticalAlignment="Center" />
+                <ComboBox Grid.Row="0" Grid.Column="6" ItemsSource="{Binding ProneChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding HfpTarget}"
+                          AutomationProperties.Name="Head first prone series are resampled into" />
+                <TextBlock Grid.Row="1" Grid.Column="4" Text="FFP" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip="Feet first prone" Margin="0,8,0,0" />
+                <TextBlock Grid.Row="1" Grid.Column="5" Text="→" Margin="10,8,10,0" VerticalAlignment="Center" />
+                <ComboBox Grid.Row="1" Grid.Column="6" ItemsSource="{Binding ProneChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding FfpTarget}" Margin="0,8,0,0"
+                          AutomationProperties.Name="Feet first prone series are resampled into" />
+            </Grid>
+
+            <TextBlock Text="Logs" Style="{StaticResource SectionTitle}" Margin="0,18,0,8"
+                       ToolTip="One log file per user, computer and day. Everyone using the app must be able to write to the folder." />
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Open" Command="{Binding OpenLogFolderCommand}" Padding="12,5" Margin="8,0,0,0" ToolTip="{Binding LogWhere, Mode=OneWay}" />
+                <Button DockPanel.Dock="Right" Content="Browse…" Command="{Binding BrowseLogFolderCommand}" Padding="12,5" Margin="8,0,0,0" />
+                <TextBox Text="{Binding LogFolder, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Log folder"
+                         ToolTip="Empty = the Logs folder beside the app" />
+            </DockPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <TextBlock Text="Delete logs older than" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <ComboBox ItemsSource="{Binding RetentionChoices}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding LogRetentionDays}"
+                          MinWidth="140" AutomationProperties.Name="Keep logs for" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <TextBlock Text="Debug logging" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <ComboBox ItemsSource="{Binding DebugChoices}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding DebugChoice}"
+                          MinWidth="200" AutomationProperties.Name="Debug logging"
+                          ToolTip="Much more detail in the log, for finding a problem. It turns itself off when the time is up." />
+                <TextBlock Text="{Binding DebugNow, Mode=OneWay}" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="10,0,0,0" />
+            </StackPanel>
+        </StackPanel>
+
+        <TextBlock Text="Shared by everyone using this copy of the app and its command-line tool." Style="{StaticResource Hint}" Margin="0,14,0,0"
+                   ToolTip="{Binding FilePath, Mode=OneWay}" />
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+            <Button Content="Save" Click="Save_Click" Style="{DynamicResource AccentButtonStyle}" Padding="18,6" IsDefault="True"
+                    IsEnabled="{Binding Lock.Unlocked}" ToolTip="Unlock to edit and save the settings" />
+            <Button Content="Cancel" IsCancel="True" Padding="16,6" Margin="8,0,0,0" />
+        </StackPanel>
+    </StackPanel>
+</Window>

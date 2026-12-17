@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    # SimpleITK's native library in lib/ is built for Windows x64.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build DicomTiltCorrector.sln -c Release
+      - name: Test
+        env:
+          # fail (rather than skip) the resampling tests if SimpleITK can't be loaded
+          DICOMTILTCORRECTOR_REQUIRE_SIMPLEITK: "1"
+        run: dotnet test DicomTiltCorrector.sln -c Release --no-build
