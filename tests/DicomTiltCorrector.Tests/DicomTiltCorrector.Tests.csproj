@@ -22,5 +22,6 @@
       <HintPath>$(SimpleItkDir)SimpleITKCSharpManaged.dll</HintPath>
     </Reference>
     <ProjectReference Include="..\..\src\DicomTiltCorrector.Core\DicomTiltCorrector.Core.csproj" />
+    <ProjectReference Include="..\..\src\DicomTiltCorrector.Cli\DicomTiltCorrector.Cli.csproj" />
   </ItemGroup>
 </Project>
