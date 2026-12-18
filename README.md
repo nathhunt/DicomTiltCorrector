@@ -170,6 +170,8 @@ dotnet build DicomTiltCorrector.sln
 dotnet test DicomTiltCorrector.sln
 ```
 
+Everything is built **self-contained for 64-bit Windows**: the .NET runtime is copied in beside the exes, so nothing needs installing on the PCs that run it. That holds for any build or publish, including Visual Studio and `dotnet publish`. Copy the whole folder, not just the exe.
+
 To publish the app and the command-line tool into one self-contained folder, `Deploy\DicomTiltCorrector`, run:
 
 ```

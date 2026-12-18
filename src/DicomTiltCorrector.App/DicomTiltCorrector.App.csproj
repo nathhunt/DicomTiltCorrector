@@ -17,6 +17,12 @@
     <!-- The WPF code follows Trajectory Log Tools' style (written without nullable annotations). -->
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
+    <!-- Always self-contained for 64-bit Windows, so every build and publish (Visual Studio, VS Code,
+         dotnet publish, scripts/publish.ps1) runs without .NET installed. The output paths stay
+         bin\<Configuration>\net10.0-windows10.0.19041.0\ (no win-x64 folder). -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
     <!-- Only English UI resources in the published folder. -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>

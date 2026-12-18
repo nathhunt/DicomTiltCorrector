@@ -8,6 +8,12 @@
     <RootNamespace>DicomTiltCorrector.Cli</RootNamespace>
     <AssemblyName>DicomTiltCorrectorCli</AssemblyName>
   </PropertyGroup>
+  <!-- Published self-contained for 64-bit Windows (runs without .NET installed), also when published
+       on its own. Not for plain builds: the tests reference this project and run on the installed runtime. -->
+  <PropertyGroup Condition=" '$(_IsPublishing)' == 'true' ">
+    <RuntimeIdentifier Condition=" '$(RuntimeIdentifier)' == '' ">win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\DicomTiltCorrector.Core\DicomTiltCorrector.Core.csproj" />
   </ItemGroup>
