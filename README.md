@@ -9,6 +9,8 @@ There are two programs. Both are in the same folder and share the same settings:
 | `DicomTiltCorrector.exe` | The Windows app (WPF, .NET 10). Laid out like the trajectory log converter in Trajectory Log Tools. |
 | `DicomTiltCorrectorCli.exe` | The command-line tool. It does the same scan and correction, with the same defaults. |
 
+How the parts fit together, and what happens to a series when you press Correct: [docs/architecture.md](docs/architecture.md).
+
 > **Before clinical use:** check each position you use (HFS, FFS, HFP, FFP) with a tilted phantom scan. Import the corrected series into Eclipse and confirm the anatomy, orientation labels and couch position are right.
 
 ## Using the app
